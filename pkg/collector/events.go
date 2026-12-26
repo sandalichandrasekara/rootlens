@@ -3,6 +3,8 @@ package collector
 import (
 	"context"
 	"fmt"
+	"regexp"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -29,17 +31,20 @@ type PodEventSummary struct {
 	Events  []EventRecord `json:"events"`
 
 	// SCHEDULING EVENTS
-	ScheduledAt       *time.Time `json:"scheduled_at,omitempty"`
-	SchedulingFailed  bool       `json:"scheduling_failed"`
-	SchedulingReason  string     `json:"scheduling_reason,omitempty"`
-	SchedulingMessage string     `json:"scheduling_message,omitempty"`
-	Preempted         bool       `json:"preempted"`
-	PreemptedBy       string     `json:"preempted_by,omitempty"`
+	ScheduledAt        *time.Time `json:"scheduled_at,omitempty"`
+	SchedulingFailed   bool       `json:"scheduling_failed"`
+	SchedulingReason   string     `json:"scheduling_reason,omitempty"`
+	SchedulingMessage  string     `json:"scheduling_message,omitempty"`
+	SchedulingAttempts int        `json:"scheduling_attempts"` // number of FailedScheduling occurrences
+	Preempted          bool       `json:"preempted"`
+	PreemptedBy        string     `json:"preempted_by,omitempty"`
 
 	// IMAGE EVENTS
 	ImagePullStart    *time.Time    `json:"image_pull_start,omitempty"`
 	ImagePullEnd      *time.Time    `json:"image_pull_end,omitempty"`
 	ImagePullDuration time.Duration `json:"image_pull_duration"`
+	ImagePulled       bool          `json:"image_pulled"`     // at least one real pull (not "already present")
+	ImageSizeBytes    int64         `json:"image_size_bytes"` // largest "Image size" reported by Pulled events
 	ImagePullErrors   int           `json:"image_pull_errors"`
 	ImageNotFound     bool          `json:"image_not_found"`
 	ImagePullBackOff  bool          `json:"image_pull_backoff"`
@@ -340,6 +345,7 @@ func (e *EventCollector) analyzeEvent(summary *PodEventSummary, event *corev1.Ev
 
 	case "FailedScheduling":
 		summary.SchedulingFailed = true
+		summary.SchedulingAttempts += int(max(event.Count, 1))
 		summary.SchedulingMessage = event.Message
 		summary.SchedulingReason = parseSchedulingReason(event.Message)
 		summary.HasErrors = true
@@ -357,6 +363,12 @@ func (e *EventCollector) analyzeEvent(summary *PodEventSummary, event *corev1.Ev
 	case "Pulled":
 		if summary.ImagePullEnd == nil || eventTime.After(*summary.ImagePullEnd) {
 			summary.ImagePullEnd = &eventTime
+		}
+		if strings.Contains(msg, "successfully pulled") {
+			summary.ImagePulled = true
+		}
+		if size := parseImageSizeBytes(event.Message); size > summary.ImageSizeBytes {
+			summary.ImageSizeBytes = size
 		}
 
 	case "ErrImagePull":
@@ -589,6 +601,23 @@ func parseSchedulingReason(message string) string {
 	default:
 		return "Unknown"
 	}
+}
+
+// imageSizeRe matches the kubelet's Pulled message, e.g.
+// `Successfully pulled image "busybox" in 2.69s (2.69s including waiting). Image size: 4105254 bytes.`
+var imageSizeRe = regexp.MustCompile(`Image size: (\d+) bytes`)
+
+// parseImageSizeBytes returns the image size from a Pulled event message, or 0.
+func parseImageSizeBytes(message string) int64 {
+	m := imageSizeRe.FindStringSubmatch(message)
+	if m == nil {
+		return 0
+	}
+	n, err := strconv.ParseInt(m[1], 10, 64)
+	if err != nil {
+		return 0
+	}
+	return n
 }
 
 // GetPodEventsDirectly fetches events directly from API

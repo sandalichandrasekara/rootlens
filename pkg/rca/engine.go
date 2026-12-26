@@ -135,32 +135,69 @@ func (e *Engine) hasRecentPodCreation(
 	return false
 }
 
+// detectColdStart returns the largest time from scheduling to ready across the
+// pods: image pull, init containers, container creation and readiness probes.
+//
+// Earlier versions measured ReadyTime - ContainerStartTime, which only covers
+// the readiness phase and pushed image-pull time into the scheduling bucket.
 func (e *Engine) detectColdStart(podMetrics []types.K8sMetrics) time.Duration {
 	var maxColdStart time.Duration
-
 	for _, pod := range podMetrics {
-		if pod.ContainerStartTime != nil && pod.ReadyTime != nil {
-			d := pod.ReadyTime.Sub(*pod.ContainerStartTime)
-			if d > maxColdStart {
-				maxColdStart = d
-			}
+		if d := coldStartOf(&pod); d > maxColdStart {
+			maxColdStart = d
 		}
 	}
 	return maxColdStart
 }
 
+// detectSchedulingDelay returns the largest time a pod waited to be placed on a
+// node (creation to PodScheduled=True).
+//
+// Earlier versions measured ContainerStartTime - ScheduledTime, which is image
+// pull and container creation, not scheduling.
 func (e *Engine) detectSchedulingDelay(podMetrics []types.K8sMetrics) time.Duration {
 	var maxSchedulingDelay time.Duration
-
 	for _, pod := range podMetrics {
-		if pod.ScheduledTime != nil && pod.ContainerStartTime != nil {
-			d := pod.ContainerStartTime.Sub(*pod.ScheduledTime)
-			if d > maxSchedulingDelay {
-				maxSchedulingDelay = d
-			}
+		if d := schedulingDelayOf(&pod); d > maxSchedulingDelay {
+			maxSchedulingDelay = d
 		}
 	}
 	return maxSchedulingDelay
+}
+
+func coldStartOf(pod *types.K8sMetrics) time.Duration {
+	if pod.ScheduledTime == nil || pod.ReadyTime == nil {
+		return 0
+	}
+	return nonNegative(pod.ReadyTime.Sub(*pod.ScheduledTime))
+}
+
+func schedulingDelayOf(pod *types.K8sMetrics) time.Duration {
+	if pod.CreatedTime == nil || pod.ScheduledTime == nil {
+		return 0
+	}
+	return nonNegative(pod.ScheduledTime.Sub(*pod.CreatedTime))
+}
+
+func nonNegative(d time.Duration) time.Duration {
+	if d < 0 {
+		return 0
+	}
+	return d
+}
+
+// slowestPod returns the pod with the largest delay for the given measure, so
+// the ML explainer looks at the pod that caused the delay rather than
+// whichever pod happens to be listed first.
+func slowestPod(podMetrics []types.K8sMetrics, delay func(*types.K8sMetrics) time.Duration) *types.K8sMetrics {
+	var best *types.K8sMetrics
+	var bestDelay time.Duration = -1
+	for i := range podMetrics {
+		if d := delay(&podMetrics[i]); d > bestDelay {
+			best, bestDelay = &podMetrics[i], d
+		}
+	}
+	return best
 }
 
 func (e *Engine) detectMetricLag(telemetry *types.TelemetryData) time.Duration {
@@ -381,12 +418,12 @@ func (e *Engine) addSubCauseExplanation(
 
 	switch rootCause {
 	case types.ColdStart:
-		if len(podMetrics) > 0 {
-			explainerMetrics = ml.PrepareMetricsForColdStart(&podMetrics[0])
+		if pod := slowestPod(podMetrics, coldStartOf); pod != nil {
+			explainerMetrics = ml.PrepareMetricsForColdStart(pod)
 		}
 	case types.SchedulingDelay:
-		if len(podMetrics) > 0 {
-			explainerMetrics = ml.PrepareMetricsForScheduling(&podMetrics[0], telemetry)
+		if pod := slowestPod(podMetrics, schedulingDelayOf); pod != nil {
+			explainerMetrics = ml.PrepareMetricsForScheduling(pod, telemetry)
 		}
 	case types.MetricPropagationLag:
 		metricLag := e.detectMetricLag(telemetry)

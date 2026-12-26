@@ -49,9 +49,10 @@ func TestAnalyzeColdStart(t *testing.T) {
 		{
 			PodName:            "test-pod",
 			Phase:              "Running",
-			ScheduledTime:      ptrTime(now.Add(-4 * time.Second)),         // 4s ago
-			ContainerStartTime: ptrTime(now.Add(-3500 * time.Millisecond)), // 3.5s ago (0.5s scheduling)
-			ReadyTime:          ptrTime(now.Add(-500 * time.Millisecond)),  // 0.5s ago (3s cold start - dominant)
+			CreatedTime:        ptrTime(now.Add(-4 * time.Second)),
+			ScheduledTime:      ptrTime(now.Add(-3500 * time.Millisecond)), // 0.5s scheduling
+			ContainerStartTime: ptrTime(now.Add(-1 * time.Second)),
+			ReadyTime:          ptrTime(now.Add(-500 * time.Millisecond)), // 3s cold start - dominant
 		},
 	}
 
@@ -95,9 +96,10 @@ func TestAnalyzeSchedulingDelay(t *testing.T) {
 		{
 			PodName:            "test-pod",
 			Phase:              "Running",
-			ScheduledTime:      ptrTime(now.Add(-4 * time.Second)),        // 4s ago
-			ContainerStartTime: ptrTime(now.Add(-1 * time.Second)),        // 1s ago (3s scheduling - dominant)
-			ReadyTime:          ptrTime(now.Add(-500 * time.Millisecond)), // 0.5s ago (0.5s cold start)
+			CreatedTime:        ptrTime(now.Add(-4 * time.Second)),
+			ScheduledTime:      ptrTime(now.Add(-1 * time.Second)), // 3s scheduling - dominant
+			ContainerStartTime: ptrTime(now.Add(-800 * time.Millisecond)),
+			ReadyTime:          ptrTime(now.Add(-500 * time.Millisecond)), // 0.5s cold start
 		},
 	}
 
@@ -136,9 +138,10 @@ func TestAnalyzeMetricLag(t *testing.T) {
 		{
 			PodName:            "test-pod",
 			Phase:              "Running",
+			CreatedTime:        ptrTime(now.Add(-3 * time.Second)),
 			ScheduledTime:      ptrTime(now.Add(-2 * time.Second)),
 			ContainerStartTime: ptrTime(now.Add(-1 * time.Second)),
-			ReadyTime:          ptrTime(now),
+			ReadyTime:          ptrTime(now), // 2s cold start, 1s scheduling
 		},
 	}
 
@@ -162,6 +165,49 @@ func TestAnalyzeMetricLag(t *testing.T) {
 
 	if result.RootCause != types.MetricPropagationLag {
 		t.Errorf("expected MetricPropagationLag root cause, got %s", result.RootCause)
+	}
+}
+
+// A slow image pull happens after the pod is scheduled. It must count as cold
+// start, not as scheduling delay (regression test for the old
+// ContainerStartTime - ScheduledTime definition).
+func TestAnalyzeImagePullIsColdStartNotScheduling(t *testing.T) {
+	engine := NewEngine(types.RCAConfig{
+		ColdStartThresholdSeconds:  10,
+		SchedulingThresholdSeconds: 5,
+		MetricLagThresholdSeconds:  5,
+	})
+
+	now := time.Now()
+	podMetrics := []types.K8sMetrics{
+		{
+			PodName:            "slow-pull",
+			Phase:              "Running",
+			CreatedTime:        ptrTime(now.Add(-41 * time.Second)),
+			ScheduledTime:      ptrTime(now.Add(-40 * time.Second)),       // scheduled within 1s
+			ContainerStartTime: ptrTime(now.Add(-2 * time.Second)),        // 38s pulling the image
+			ReadyTime:          ptrTime(now.Add(-500 * time.Millisecond)), // ready shortly after start
+		},
+	}
+	telemetry := &types.TelemetryData{
+		Timestamp:       now,
+		RabbitMQMetrics: types.RabbitMQMetrics{MessageCount: 500, Timestamp: now},
+		KEDAMetrics: types.KEDAMetrics{
+			CurrentReplicas:  1,
+			DesiredReplicas:  3,
+			LastScalingEvent: now.Add(-2 * time.Second),
+		},
+	}
+
+	result, err := engine.Analyze(telemetry, podMetrics)
+	if err != nil {
+		t.Fatalf("expected no error, got %v", err)
+	}
+	if result.RootCause != types.ColdStart {
+		t.Fatalf("expected ColdStart for a slow image pull, got %s", result.RootCause)
+	}
+	if got := result.Metrics["scheduling_delay_seconds"].(float64); got > 1.5 {
+		t.Errorf("scheduling delay should be ~1s, got %.1fs", got)
 	}
 }
 

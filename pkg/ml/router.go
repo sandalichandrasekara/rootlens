@@ -1,6 +1,8 @@
 package ml
 
 import (
+	"time"
+
 	"context"
 	"fmt"
 
@@ -76,7 +78,10 @@ func (r *ExplainerRouter) ExplainWithFallback(ctx context.Context, rootCause typ
 	return result
 }
 
-// PrepareMetricsForColdStart converts K8sMetrics to the format expected by cold start explainer
+// PrepareMetricsForColdStart converts K8sMetrics to the format expected by the
+// cold start explainer. Timing fields use the same definitions as the training
+// data (data-collection/run_cold_start_subcause_experiments.py): durations are
+// measured from pod creation.
 func PrepareMetricsForColdStart(k8sMetrics *types.K8sMetrics) map[string]interface{} {
 	metrics := make(map[string]interface{})
 
@@ -87,58 +92,78 @@ func PrepareMetricsForColdStart(k8sMetrics *types.K8sMetrics) map[string]interfa
 	metrics["image_error_message"] = k8sMetrics.ImageErrorMessage
 
 	metrics["init_container_duration_seconds"] = k8sMetrics.InitContainerDuration.Seconds()
+	metrics["init_container_count"] = float64(k8sMetrics.InitContainerCount)
 	metrics["readiness_probe_failures"] = float64(k8sMetrics.ReadinessProbeFailures)
 
-	var containerCreateDuration float64
-	if k8sMetrics.ContainerStartTime != nil && k8sMetrics.ScheduledTime != nil {
-		containerCreateDuration = k8sMetrics.ContainerStartTime.Sub(*k8sMetrics.ScheduledTime).Seconds()
-		// Subtract init container time if present
-		containerCreateDuration -= k8sMetrics.InitContainerDuration.Seconds()
-		if containerCreateDuration < 0 {
-			containerCreateDuration = 0
-		}
+	start := k8sMetrics.CreatedTime
+	if start == nil {
+		start = k8sMetrics.ScheduledTime // older callers without creation time
 	}
-	metrics["container_create_duration_seconds"] = containerCreateDuration
+	metrics["container_create_duration_seconds"] = secondsBetween(start, k8sMetrics.ContainerStartTime)
+	metrics["total_cold_start_seconds"] = secondsBetween(start, k8sMetrics.ReadyTime)
 
-	var totalColdStart float64
-	if k8sMetrics.ReadyTime != nil && k8sMetrics.ScheduledTime != nil {
-		totalColdStart = k8sMetrics.ReadyTime.Sub(*k8sMetrics.ScheduledTime).Seconds()
-	}
-	metrics["total_cold_start_seconds"] = totalColdStart
-
-	metrics["is_first_pull_on_node"] = 0.0
+	metrics["is_first_pull_on_node"] = boolToFloat(k8sMetrics.ImagePulled)
+	// Kubernetes defaults for probes; 100MB matches the extractor's default when no Pulled event reported a size.
 	metrics["image_size_estimate_mb"] = 100.0
-	metrics["init_container_count"] = 0.0
-	metrics["readiness_probe_period_seconds"] = 10.0
-	metrics["readiness_probe_timeout_seconds"] = 1.0
+	if k8sMetrics.ImageSizeBytes > 0 {
+		metrics["image_size_estimate_mb"] = float64(k8sMetrics.ImageSizeBytes) / (1024 * 1024)
+	}
+	metrics["readiness_probe_period_seconds"] = orDefault(float64(k8sMetrics.ReadinessProbePeriodSeconds), 10)
+	metrics["readiness_probe_timeout_seconds"] = orDefault(float64(k8sMetrics.ReadinessProbeTimeoutSeconds), 1)
 
 	return metrics
 }
 
-// PrepareMetricsForScheduling converts K8sMetrics to the format expected by scheduling explainer
+// PrepareMetricsForScheduling converts K8sMetrics to the format expected by the scheduling explainer
 func PrepareMetricsForScheduling(k8sMetrics *types.K8sMetrics, telemetry *types.TelemetryData) map[string]interface{} {
 	metrics := make(map[string]interface{})
 
-	var schedulingDuration float64
-	if k8sMetrics.ScheduledTime != nil && k8sMetrics.ContainerStartTime != nil {
-		d := k8sMetrics.ContainerStartTime.Sub(*k8sMetrics.ScheduledTime).Seconds()
-		if d > 0 {
-			schedulingDuration = d
-		}
+	// Scheduling delay is creation -> PodScheduled. For a pod that is still
+	// Pending, measure up to the telemetry timestamp.
+	end := k8sMetrics.ScheduledTime
+	if end == nil && telemetry != nil && !telemetry.Timestamp.IsZero() {
+		t := telemetry.Timestamp
+		end = &t
 	}
-	metrics["scheduling_duration_seconds"] = schedulingDuration
-	metrics["scheduling_attempts"] = 1.0
-	metrics["has_node_selector"] = 0.0
-	metrics["has_node_affinity"] = 0.0
-	metrics["has_tolerations"] = 0.0
-	metrics["pod_priority"] = 0.0
-	metrics["cpu_request_millicores"] = 100.0
-	metrics["memory_request_mb"] = 128.0
-	metrics["node_count_in_cluster"] = 3.0
-	metrics["available_cpu_millicores"] = 4000.0
+	metrics["scheduling_duration_seconds"] = secondsBetween(k8sMetrics.CreatedTime, end)
+	metrics["scheduling_attempts"] = orDefault(float64(k8sMetrics.SchedulingAttempts), 1)
+	metrics["has_node_selector"] = boolToFloat(k8sMetrics.HasNodeSelector)
+	metrics["has_node_affinity"] = boolToFloat(k8sMetrics.HasNodeAffinity)
+	metrics["has_tolerations"] = boolToFloat(k8sMetrics.HasTolerations)
+	metrics["pod_priority"] = float64(k8sMetrics.Priority)
+	metrics["cpu_request_millicores"] = k8sMetrics.CPURequestMillicores
+	metrics["memory_request_mb"] = k8sMetrics.MemoryRequestMB
+	// Cluster-level capacity is not collected (it needs node list RBAC). These
+	// features were constant in the training data, so the model does not use them.
+	metrics["node_count_in_cluster"] = 1.0
+	metrics["available_cpu_millicores"] = 10000.0
 	metrics["scheduling_failure_reason"] = k8sMetrics.SchedulingFailureReason
 
 	return metrics
+}
+
+func secondsBetween(from, to *time.Time) float64 {
+	if from == nil || to == nil {
+		return 0
+	}
+	if d := to.Sub(*from).Seconds(); d > 0 {
+		return d
+	}
+	return 0
+}
+
+func boolToFloat(b bool) float64 {
+	if b {
+		return 1
+	}
+	return 0
+}
+
+func orDefault(v, def float64) float64 {
+	if v == 0 {
+		return def
+	}
+	return v
 }
 
 // PrepareMetricsForMetricPropagation converts telemetry to format expected by metric propagation explainer

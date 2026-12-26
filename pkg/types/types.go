@@ -64,13 +64,30 @@ type ScaledObjectConfig struct {
 type K8sMetrics struct {
 	PodName            string
 	Phase              string
+	CreatedTime        *time.Time // pod creationTimestamp (start of the scaling-to-ready lifecycle)
 	ReadyTime          *time.Time
 	ScheduledTime      *time.Time
 	ContainerStartTime *time.Time
 	NodeName           string
 
+	// Pod-spec-derived metrics (populated by K8sCollector). These are model
+	// features; sending the real values instead of fixed defaults keeps the
+	// inference inputs consistent with the training data.
+	InitContainerCount           int     `json:"init_container_count,omitempty"`
+	ReadinessProbePeriodSeconds  int32   `json:"readiness_probe_period_seconds,omitempty"`
+	ReadinessProbeTimeoutSeconds int32   `json:"readiness_probe_timeout_seconds,omitempty"`
+	CPURequestMillicores         float64 `json:"cpu_request_millicores,omitempty"`
+	MemoryRequestMB              float64 `json:"memory_request_mb,omitempty"`
+	HasNodeSelector              bool    `json:"has_node_selector,omitempty"`
+	HasNodeAffinity              bool    `json:"has_node_affinity,omitempty"`
+	HasTolerations               bool    `json:"has_tolerations,omitempty"`
+	Priority                     int32   `json:"priority,omitempty"`
+
 	// Event-derived metrics (populated by EventCollector)
 	ImagePullDuration       time.Duration `json:"image_pull_duration,omitempty"`
+	ImagePulled             bool          `json:"image_pulled,omitempty"`     // a real pull happened (not "already present")
+	ImageSizeBytes          int64         `json:"image_size_bytes,omitempty"` // largest size reported by Pulled events
+	SchedulingAttempts      int           `json:"scheduling_attempts,omitempty"`
 	ImagePullErrors         int           `json:"image_pull_errors,omitempty"`
 	ImageNotFound           bool          `json:"image_not_found,omitempty"`
 	ImagePullBackOff        bool          `json:"image_pull_backoff,omitempty"`

@@ -63,11 +63,14 @@ func (k *K8sCollector) CollectPodMetrics(labelSelector string) ([]types.K8sMetri
 	var metrics []types.K8sMetrics
 
 	for _, pod := range pods.Items {
+		created := pod.CreationTimestamp.Time
 		metric := types.K8sMetrics{
-			PodName:  pod.Name,
-			Phase:    string(pod.Status.Phase),
-			NodeName: pod.Spec.NodeName,
+			PodName:     pod.Name,
+			Phase:       string(pod.Status.Phase),
+			NodeName:    pod.Spec.NodeName,
+			CreatedTime: &created,
 		}
+		populateSpecMetrics(&metric, &pod)
 
 		// Get scheduling time
 		for _, condition := range pod.Status.Conditions {
@@ -140,10 +143,43 @@ func (k *K8sCollector) enrichWithEventMetrics(ctx context.Context, metric *types
 
 	// Populate event-derived fields
 	metric.ImagePullDuration = eventSummary.ImagePullDuration
+	metric.ImagePulled = eventSummary.ImagePulled
+	metric.ImageSizeBytes = eventSummary.ImageSizeBytes
+	metric.SchedulingAttempts = eventSummary.SchedulingAttempts
 	metric.ImagePullErrors = eventSummary.ImagePullErrors
 	metric.ImageNotFound = eventSummary.ImageNotFound
 	metric.ImagePullBackOff = eventSummary.ImagePullBackOff
 	metric.ImageErrorMessage = eventSummary.ImageErrorMessage
 	metric.ReadinessProbeFailures = eventSummary.ReadinessFailures
 	metric.SchedulingFailureReason = eventSummary.SchedulingReason
+}
+
+// populateSpecMetrics copies the pod-spec values the ML explainers use as
+// features. Before this they were sent as fixed defaults, so the models never
+// saw the real values at inference time.
+func populateSpecMetrics(metric *types.K8sMetrics, pod *corev1.Pod) {
+	spec := &pod.Spec
+	metric.InitContainerCount = len(spec.InitContainers)
+	metric.HasNodeSelector = len(spec.NodeSelector) > 0
+	metric.HasNodeAffinity = spec.Affinity != nil && spec.Affinity.NodeAffinity != nil
+	metric.HasTolerations = len(spec.Tolerations) > 0
+	if spec.Priority != nil {
+		metric.Priority = *spec.Priority
+	}
+	if len(spec.Containers) == 0 {
+		return
+	}
+	main := spec.Containers[0]
+	if probe := main.ReadinessProbe; probe != nil {
+		metric.ReadinessProbePeriodSeconds = probe.PeriodSeconds
+		metric.ReadinessProbeTimeoutSeconds = probe.TimeoutSeconds
+	}
+	for _, c := range spec.Containers {
+		if q, ok := c.Resources.Requests[corev1.ResourceCPU]; ok {
+			metric.CPURequestMillicores += float64(q.MilliValue())
+		}
+		if q, ok := c.Resources.Requests[corev1.ResourceMemory]; ok {
+			metric.MemoryRequestMB += float64(q.Value()) / (1024 * 1024)
+		}
+	}
 }

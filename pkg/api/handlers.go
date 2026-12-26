@@ -271,18 +271,20 @@ func (s *Server) HandleRunRCA(w http.ResponseWriter, r *http.Request) {
 			schedulingMs int
 			metricLagMs  int
 		}{
-			{35000, 5000, 20000},  // Cold Start dominant
-			{8000, 15000, 20000},  // Scheduling dominant
-			{8000, 5000, 50000},   // Metric Lag dominant
+			{35000, 5000, 20000}, // Cold Start dominant
+			{8000, 15000, 20000}, // Scheduling dominant
+			{8000, 5000, 50000},  // Metric Lag dominant
 		}
 		sc := scenarios[rand.Intn(len(scenarios))]
 
 		podMetrics := []types.K8sMetrics{
 			{
-				PodName:            fmt.Sprintf("consumer-%d", now.UnixMilli()%10000),
-				Phase:              "Running",
-				ScheduledTime:      timePtr(now.Add(-time.Duration(sc.coldStartMs+sc.schedulingMs) * time.Millisecond)),
-				ContainerStartTime: timePtr(now.Add(-time.Duration(sc.coldStartMs) * time.Millisecond)),
+				PodName: fmt.Sprintf("consumer-%d", now.UnixMilli()%10000),
+				Phase:   "Running",
+				// created -> scheduled is scheduling delay; scheduled -> ready is cold start
+				CreatedTime:        timePtr(now.Add(-time.Duration(sc.coldStartMs+sc.schedulingMs) * time.Millisecond)),
+				ScheduledTime:      timePtr(now.Add(-time.Duration(sc.coldStartMs) * time.Millisecond)),
+				ContainerStartTime: timePtr(now.Add(-time.Duration(sc.coldStartMs/4) * time.Millisecond)),
 				ReadyTime:          timePtr(now),
 				NodeName:           "gke-node-1",
 			},

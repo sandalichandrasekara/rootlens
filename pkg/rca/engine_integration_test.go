@@ -63,16 +63,17 @@ func TestIntegration_ColdStartWithSubCause(t *testing.T) {
 	now := time.Now()
 
 	// Create pod metrics that indicate cold start (image pull scenario)
-	// Cold start = ReadyTime - ContainerStartTime = 15s (DOMINANT)
-	// Scheduling = ContainerStartTime - ScheduledTime = 2s
+	// Cold start = ReadyTime - ScheduledTime = 15s (DOMINANT)
+	// Scheduling = ScheduledTime - CreatedTime = 2s
 	// Metric lag = Timestamp - LastScalingEvent = 5s
 	podMetrics := []types.K8sMetrics{
 		{
 			PodName:            "test-consumer-abc123",
 			Phase:              "Running",
-			ScheduledTime:      ptrTime(now.Add(-17 * time.Second)),
-			ContainerStartTime: ptrTime(now.Add(-15 * time.Second)), // 2s scheduling
-			ReadyTime:          ptrTime(now),                        // 15s cold start (DOMINANT)
+			CreatedTime:        ptrTime(now.Add(-17 * time.Second)),
+			ScheduledTime:      ptrTime(now.Add(-15 * time.Second)), // 2s scheduling
+			ContainerStartTime: ptrTime(now.Add(-1 * time.Second)),
+			ReadyTime:          ptrTime(now), // 15s cold start (DOMINANT)
 			// Event-derived metrics for explainer
 			ImagePullDuration:      45 * time.Second, // Long image pull
 			ImagePullErrors:        0,
@@ -137,15 +138,17 @@ func TestIntegration_SchedulingWithSubCause(t *testing.T) {
 
 	// Create pod metrics that indicate scheduling delay
 	// Scheduling = ContainerStartTime - ScheduledTime = 15s (DOMINANT)
-	// Cold start = ReadyTime - ContainerStartTime = 2s
+	// Scheduling = ScheduledTime - CreatedTime = 15s (DOMINANT)
+	// Cold start = ReadyTime - ScheduledTime = 2s
 	// Metric lag = Timestamp - LastScalingEvent = 5s
 	podMetrics := []types.K8sMetrics{
 		{
 			PodName:            "test-consumer-def456",
 			Phase:              "Running",
-			ScheduledTime:      ptrTime(now.Add(-17 * time.Second)),
-			ContainerStartTime: ptrTime(now.Add(-2 * time.Second)), // 15s scheduling (DOMINANT)
-			ReadyTime:          ptrTime(now),                       // 2s cold start
+			CreatedTime:        ptrTime(now.Add(-17 * time.Second)),
+			ScheduledTime:      ptrTime(now.Add(-2 * time.Second)), // 15s scheduling (DOMINANT)
+			ContainerStartTime: ptrTime(now.Add(-1 * time.Second)),
+			ReadyTime:          ptrTime(now), // 2s cold start
 			// Scheduling failure info
 			SchedulingFailureReason: "InsufficientCPU",
 		},
@@ -209,8 +212,9 @@ func TestIntegration_MetricPropagationWithSubCause(t *testing.T) {
 		{
 			PodName:            "test-consumer-ghi789",
 			Phase:              "Running",
-			ScheduledTime:      ptrTime(now.Add(-3 * time.Second)),
-			ContainerStartTime: ptrTime(now.Add(-2 * time.Second)), // 1s scheduling
+			CreatedTime:        ptrTime(now.Add(-3 * time.Second)),
+			ScheduledTime:      ptrTime(now.Add(-2 * time.Second)), // 1s scheduling
+			ContainerStartTime: ptrTime(now.Add(-1500 * time.Millisecond)),
 			ReadyTime:          ptrTime(now.Add(-1 * time.Second)), // 1s cold start
 		},
 	}

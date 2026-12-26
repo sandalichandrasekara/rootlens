@@ -1,21 +1,12 @@
 import React from 'react';
-import { BrowserRouter as Router, Routes, Route } from 'react-router-dom';
-import './App.css';
-import { ThemeProvider } from './context/ThemeContext';
+import { BrowserRouter as Router, Navigate, Route, Routes } from 'react-router-dom';
 import ErrorBoundary from './components/ErrorBoundary';
-
-// Public Pages
+import { ResearchNoticeProvider } from './components/ResearchNotice';
+import AppShell from './components/AppShell';
 import Home from './components/Home';
-import About from './components/About';
-import Features from './components/Features';
-import Pricing from './components/Pricing';
-import Contact from './components/Contact';
+import Research from './components/Research';
 import Docs from './components/Docs';
-
-// Dashboard Layout
-import DashboardLayout from './components/DashboardLayout';
-
-// Dashboard Pages
+import NotFound from './components/NotFound';
 import Dashboard from './components/Dashboard';
 import LiveMetrics from './components/LiveMetrics';
 import RCAResults from './components/RCAResults';
@@ -24,53 +15,30 @@ import WorkloadGenerator from './components/WorkloadGenerator';
 function App() {
   return (
     <ErrorBoundary>
-      <ThemeProvider>
-        <Router>
+      <Router>
+        <ResearchNoticeProvider>
           <Routes>
-            {/* Public Pages */}
             <Route path="/" element={<Home />} />
-            <Route path="/about" element={<About />} />
-            <Route path="/features" element={<Features />} />
-            <Route path="/pricing" element={<Pricing />} />
-            <Route path="/contact" element={<Contact />} />
+            <Route path="/research" element={<Research />} />
             <Route path="/docs" element={<Docs />} />
 
-            {/* Dashboard Pages */}
-            <Route
-              path="/dashboard"
-              element={
-                <DashboardLayout title="Home">
-                  <Dashboard />
-                </DashboardLayout>
-              }
-            />
-            <Route
-              path="/metrics"
-              element={
-                <DashboardLayout title="Live Metrics">
-                  <LiveMetrics />
-                </DashboardLayout>
-              }
-            />
-            <Route
-              path="/analysis"
-              element={
-                <DashboardLayout title="RCA Results">
-                  <RCAResults />
-                </DashboardLayout>
-              }
-            />
-            <Route
-              path="/workload"
-              element={
-                <DashboardLayout title="Generate Workloads">
-                  <WorkloadGenerator />
-                </DashboardLayout>
-              }
-            />
+            {/* The shell stays mounted while moving between app pages. */}
+            <Route element={<AppShell />}>
+              <Route path="/dashboard" element={<Dashboard />} />
+              <Route path="/workload" element={<WorkloadGenerator />} />
+              <Route path="/metrics" element={<LiveMetrics />} />
+              <Route path="/analysis" element={<RCAResults />} />
+            </Route>
+
+            {/* Retired pages */}
+            <Route path="/about" element={<Navigate to="/research" replace />} />
+            <Route path="/features" element={<Navigate to="/" replace />} />
+            <Route path="/pricing" element={<Navigate to="/" replace />} />
+            <Route path="/contact" element={<Navigate to="/" replace />} />
+            <Route path="*" element={<NotFound />} />
           </Routes>
-        </Router>
-      </ThemeProvider>
+        </ResearchNoticeProvider>
+      </Router>
     </ErrorBoundary>
   );
 }

@@ -24,13 +24,27 @@ Create React App inlines this at build time. Set it in `.env.local` for developm
 
 | Page | Route | Description |
 |------|-------|-------------|
-| Landing | `/` | Project overview |
-| Dashboard | `/dashboard` | Component health (Kubernetes, RabbitMQ, ML) and latest diagnosis |
-| Live Metrics | `/metrics` | Queue depth, ready vs desired pods, message rate; refreshes every 2s |
-| RCA Results | `/analysis` | Run analysis; root cause, measured delays, sub-cause, confidence breakdown |
-| Workload Generator | `/workload` | Publish a message spike to trigger KEDA scaling |
+| Landing | `/` | What RootLens does, how it works, measured explainer accuracy |
+| Research | `/research` | Method, results and limitations |
+| Docs | `/docs` | Running, configuring and reading a diagnosis |
+| Overview | `/dashboard` | Component health (API, Kubernetes, RabbitMQ, ML) and the latest diagnosis |
+| Workloads | `/workload` | Publish a message spike to trigger KEDA scaling |
+| Live Metrics | `/metrics` | Queue depth, ready vs desired replicas, message rate; chart or table view, CSV export |
+| Root Cause | `/analysis` | Run analysis: measured delays against thresholds, confidence breakdown, sub-cause |
 
-Results computed without a connected cluster are labelled **Simulated data** (`data_source: "simulated"` in the API response).
+`/about`, `/features`, `/pricing` and `/contact` redirect to current pages.
+
+A research-prototype notice appears when the site is opened (once per browser session) and can be reopened from the **Research prototype** chip. Results computed without a connected cluster are labelled **Simulated data** (`data_source: "simulated"` in the API response), and the top bar shows **Demo mode**.
+
+## Design
+
+Datadog-style workspace (navy navigation, light data canvas) with iOS-style details: system font, sheet dialogs, segmented controls, a bottom tab bar on phones, and motion that respects `prefers-reduced-motion`.
+
+- `src/styles/tokens.css`: colours, type, radii, shadows, motion
+- `src/styles/base.css`: buttons, cards, badges, forms, tables, sheets
+- `src/styles/shell.css`, `pages.css`, `site.css`: app shell, app pages, public site
+
+Charts use one brand-blue series; targets and thresholds are dashed grey reference lines. Status colours always come with an icon or label.
 
 ## Deploying to Vercel
 
@@ -55,6 +69,7 @@ docker run -p 3000:3000 rootlens-dashboard
 ## Stack
 
 - React 19
+- React Router 7
 - Recharts (metrics graphs)
 - Served by `serve` on port 3000
 
@@ -63,8 +78,12 @@ docker run -p 3000:3000 rootlens-dashboard
 ```
 dashboard/
 ├── src/
-│   ├── components/     # Pages and reusable UI components
+│   ├── components/     # Pages; ui/ (primitives, icons, logo); site/ (public layout)
+│   ├── context/        # Health polling shared by the app shell
+│   ├── hooks/          # usePolling
+│   ├── lib/            # Display vocabulary for API values
 │   ├── services/       # API client (api.js)
+│   ├── styles/         # Design tokens and stylesheets
 │   └── App.js          # Router + layout
 ├── public/
 └── Dockerfile

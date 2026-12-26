@@ -215,16 +215,18 @@ func waitForMLService(engine *rca.Engine, logger *logrus.Logger) {
 func (s *Server) HandleGetMetrics(w http.ResponseWriter, r *http.Request) {
 	rabbitMetrics, err := s.collectQueue()
 	if err != nil {
-		snapshot := s.store.GetMetrics()
-		if snapshot == nil {
-			snapshot = &storage.MetricsSnapshot{
-				Timestamp:             time.Now(),
-				DataSource:            types.DataSourceSimulated,
-				DesiredReplicasSource: "estimate",
-				QueueThreshold:        s.threshold(),
-			}
+		// Demo mode: report the simulated state as of this read. The stored
+		// snapshot keeps the time it was last changed, which is not "now".
+		current := storage.MetricsSnapshot{
+			DataSource:            types.DataSourceSimulated,
+			DesiredReplicasSource: "estimate",
+			QueueThreshold:        s.threshold(),
 		}
-		writeJSON(w, http.StatusOK, snapshot)
+		if stored := s.store.GetMetrics(); stored != nil {
+			current = *stored
+		}
+		current.Timestamp = time.Now()
+		writeJSON(w, http.StatusOK, current)
 		return
 	}
 

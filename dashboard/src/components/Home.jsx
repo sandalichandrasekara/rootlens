@@ -1,268 +1,201 @@
 import React from 'react';
 import { Link } from 'react-router-dom';
-import Navbar from './Navbar';
+import SiteLayout from './site/SiteLayout';
+import Logo from './ui/Logo';
+import { Badge, Meter } from './ui';
+import {
+  IconFlask, IconArrowRight, IconGithub, IconCube, IconClock, IconActivity, IconQueue, IconSearch,
+  IconBrain, IconOverview, IconBolt, IconLayers,
+} from './ui/icons';
+import { REPO_URL, AUDIT_URL } from '../lib/rca';
 
-const Home = () => {
-  return (
-    <div className="home-modern">
-      <Navbar />
+const CAUSES = [
+  {
+    icon: <IconCube />, title: 'Pod cold start', formula: 'Ready − Scheduled',
+    text: 'The pod is placed but slow to serve: image pulls, init containers, slow runtimes or failing readiness probes.',
+  },
+  {
+    icon: <IconClock />, title: 'Scheduling contention', formula: 'Scheduled − Created',
+    text: 'The pod exists but no node will take it: insufficient resources, taints, affinity rules or quota.',
+  },
+  {
+    icon: <IconActivity />, title: 'Metric propagation lag', formula: 'First pod − Queue breach',
+    text: 'The queue crossed KEDA’s threshold, but the scale-out decision arrived late: polling and sync intervals.',
+  },
+];
 
-      <section className="hero-modern">
-        <div className="hero-container">
-          <div className="hero-content">
-            <div className="hero-badge">Kubernetes Scaling Intelligence</div>
-            <h1 className="hero-title">
-              Diagnose Kubernetes Scaling Delays Instantly
-            </h1>
-            <p className="hero-description">
-              Stop guessing. Start resolving scaling failures with RootLens.
-            </p>
-            <div className="hero-buttons">
-              <Link to="/dashboard" className="btn btn-primary btn-lg">
-                Launch Dashboard
-              </Link>
-              <Link to="/docs" className="btn btn-secondary btn-lg">
-                View Documentation
-              </Link>
-            </div>
+const STEPS = [
+  { icon: <IconQueue />, title: 'Collect', text: 'Queue depth from RabbitMQ, pod lifecycle and events from Kubernetes, configuration from the KEDA ScaledObject.' },
+  { icon: <IconClock />, title: 'Measure', text: 'Each new pod’s timeline is split into the three delays and compared with its threshold.' },
+  { icon: <IconSearch />, title: 'Classify', text: 'A rule engine names the dominant delay as the root cause.' },
+  { icon: <IconBrain />, title: 'Explain', text: 'A category-specific RandomForest proposes the sub-cause, with its probability and the model’s measured accuracy.' },
+];
+
+const RESULTS = [
+  { model: 'Cold start', acc: '89.4%', ci: '77–95%', n: 47, status: <Badge tone="ok">Generalises</Badge>, note: 'Weakest on registry timeouts (60% recall).' },
+  { model: 'Scheduling', acc: '100%', ci: '93–100%', n: 50, status: <Badge tone="warn">Separable by design</Badge>, note: 'Classes differ by fixed pod specs, so the score does not show generalisation.' },
+  { model: 'Metric propagation', acc: '100%', ci: '91–100%', n: 40, status: <Badge tone="warn">Experimental</Badge>, note: 'Three of four sub-causes were not actually induced during data collection.' },
+];
+
+const Preview = () => (
+  <div className="preview" aria-label="Illustrative dashboard preview">
+    <div className="preview-frame">
+      <div className="preview-side" aria-hidden="true">
+        <div className="brand-row"><Logo size={20} light />RootLens</div>
+        <span className="item"><IconOverview />Overview</span>
+        <span className="item"><IconBolt />Workloads</span>
+        <span className="item"><IconActivity />Live Metrics</span>
+        <span className="item on"><IconSearch />Root Cause</span>
+      </div>
+      <div className="preview-main" style={{ position: 'relative' }}>
+        <span className="preview-label">Illustrative example</span>
+        <div className="card">
+          <div className="diagnosis-eyebrow" style={{ fontSize: 11, fontWeight: 600, color: 'var(--text-3)', textTransform: 'uppercase', letterSpacing: '.05em' }}>Root cause</div>
+          <div style={{ fontFamily: 'var(--font-display)', fontWeight: 700, fontSize: 20, letterSpacing: '-.02em', margin: '4px 0 12px' }}>Pod Cold Start</div>
+          <div style={{ display: 'flex', alignItems: 'baseline', gap: 6, marginBottom: 8 }}>
+            <span style={{ fontSize: 26, fontWeight: 700, letterSpacing: '-.03em' }}>72.8%</span>
+            <span style={{ color: 'var(--text-3)', fontSize: 12 }}>final confidence</span>
           </div>
-          <div className="hero-stats">
-            <div className="stat">
-              <div className="stat-number">Automated</div>
-              <div className="stat-text">Root Cause Detection</div>
-            </div>
-            <div className="stat">
-              <div className="stat-number">Real Time</div>
-              <div className="stat-text">Pipeline Monitoring</div>
-            </div>
-            <div className="stat">
-              <div className="stat-number">ML Powered</div>
-              <div className="stat-text">Confidence Scoring</div>
-            </div>
+          <Meter value={0.728} label="Example confidence" />
+          <div style={{ display: 'flex', gap: 6, marginTop: 12, flexWrap: 'wrap' }}>
+            <Badge tone="ok">ML explainer agreed</Badge>
           </div>
         </div>
-      </section>
-
-      <section className="section problem-section">
-        <div className="container">
-          <div className="section-header">
-            <h2>The Hidden Problem in Kubernetes Autoscaling</h2>
-            <p>Scaling delays are hard to diagnose. The root cause is often invisible.</p>
-          </div>
-          <div className="problems-grid">
-            <div className="problem-card">
-              <div className="card-number">1</div>
-              <h3>Invisible Bottlenecks</h3>
-              <p>Pods scale slowly, but why? Cold start delays, scheduling contention, or metric lag remain hidden.</p>
-            </div>
-            <div className="problem-card">
-              <div className="card-number">2</div>
-              <h3>Time-Consuming Debugging</h3>
-              <p>Manually correlating RabbitMQ, Kubernetes, and KEDA logs drains engineering resources.</p>
-            </div>
-            <div className="problem-card">
-              <div className="card-number">3</div>
-              <h3>Misguided Optimizations</h3>
-              <p>Without precise diagnosis, teams optimize the wrong components and miss the real culprit.</p>
-            </div>
-          </div>
-        </div>
-      </section>
-
-      <section className="section solution-section">
-        <div className="container">
-          <div className="section-header">
-            <h2>Meet RootLens</h2>
-            <p>Automated root cause detection for Kubernetes autoscaling pipelines</p>
-          </div>
-          <div className="solution-content">
-            <div className="solution-text">
-              <h3>Stop Correlating Logs Manually</h3>
-              <p>
-                RootLens continuously monitors your autoscaling pipeline, correlates signals from RabbitMQ,
-                Kubernetes, and KEDA, then pinpoints the exact bottleneck causing delays.
-              </p>
-              <ul className="solution-list">
-                <li>Instant classification of scaling delay root causes</li>
-                <li>ML-enhanced confidence scoring with explainability</li>
-                <li>Actionable remediation recommendations per root cause</li>
-                <li>Historical insights for continuous improvement</li>
-              </ul>
-              <Link to="/dashboard" className="btn btn-secondary">
-                Explore the Dashboard
-              </Link>
-            </div>
-          </div>
-        </div>
-      </section>
-
-      <section className="section how-it-works-modern">
-        <div className="container">
-          <div className="section-header">
-            <h2>How It Works</h2>
-            <p>Three steps from cluster connection to root cause diagnosis</p>
-          </div>
-          <div className="problems-grid">
-            <div className="problem-card">
-              <div className="card-number">1</div>
-              <h3>Connect</h3>
-              <p>Deploy RootLens alongside your cluster. It connects to KEDA, RabbitMQ, and Prometheus, no code changes needed.</p>
-            </div>
-            <div className="problem-card">
-              <div className="card-number">2</div>
-              <h3>Monitor</h3>
-              <p>RootLens continuously ingests pod events, queue depth, and scaling signals to track your autoscaling pipeline in real time.</p>
-            </div>
-            <div className="problem-card">
-              <div className="card-number">3</div>
-              <h3>Diagnose</h3>
-              <p>When a delay occurs, the rule-based engine and ML explainer pinpoint the root cause and surface a clear, actionable recommendation.</p>
-            </div>
-          </div>
-        </div>
-      </section>
-
-      <section className="section benefits-modern">
-        <div className="container">
-          <div className="section-header">
-            <h2>Why Teams Choose RootLens</h2>
-            <p>Built for engineering teams that need reliable, fast autoscaling</p>
-          </div>
-          <div className="benefits-cards">
-            <div className="benefit-card">
-              <div className="benefit-icon">
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                  <circle cx="12" cy="12" r="10"/>
-                  <polyline points="12 6 12 12 16 14"/>
-                </svg>
+        <div className="card">
+          <div style={{ fontSize: 13, fontWeight: 600, marginBottom: 14 }}>Measured delays</div>
+          {[['Cold start', 35, 2, true], ['Scheduling', 5, 1, false], ['Metric propagation', 20, 5, false]].map(([name, v, th, dom]) => (
+            <div key={name} style={{ display: 'grid', gridTemplateColumns: '110px 1fr 44px', gap: 10, alignItems: 'center', marginBottom: 12, fontSize: 12 }}>
+              <span style={{ fontWeight: 600 }}>{name}</span>
+              <div className="delay-track" style={{ height: 16 }}>
+                <div className="delay-bar" style={{ width: `${(v / 40) * 100}%`, top: 3, bottom: 3, background: dom ? 'var(--series-1)' : 'var(--blue-300)' }} />
+                <div className="delay-threshold" style={{ left: `${(th / 40) * 100}%` }} />
               </div>
-              <h3>Fast Diagnosis</h3>
-              <p>Get answers in seconds instead of hours of manual debugging</p>
+              <span style={{ textAlign: 'right', fontWeight: 650 }}>{v}.0s</span>
             </div>
-            <div className="benefit-card">
-              <div className="benefit-icon">
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                  <path d="M21.21 15.89A10 10 0 1 1 8 2.83"/>
-                  <path d="M22 12A10 10 0 0 0 12 2v10z"/>
-                </svg>
-              </div>
-              <h3>Data-Driven</h3>
-              <p>Make infrastructure decisions backed by real evidence and metrics</p>
-            </div>
-            <div className="benefit-card">
-              <div className="benefit-icon">
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                  <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>
-                  <polyline points="9 12 11 14 15 10"/>
-                </svg>
-              </div>
-              <h3>Better SLAs</h3>
-              <p>Meet performance targets with faster troubleshooting and resolution</p>
-            </div>
-          </div>
+          ))}
+          <div style={{ fontSize: 11, color: 'var(--text-3)' }}>Sub-cause: <strong style={{ color: 'var(--text)' }}>Image Pull Latency</strong></div>
         </div>
-      </section>
-
-      <section className="section dashboard-preview-section">
-        <div className="container">
-          <div className="section-header">
-            <h2>Experience RootLens in Action</h2>
-            <p>Watch how scaling incidents are diagnosed and resolved in real time</p>
-          </div>
-          <div className="dashboard-preview-content">
-            <div className="dashboard-screenshot">
-              <div className="screenshot-browser">
-                <div className="browser-dots">
-                  <span></span>
-                  <span></span>
-                  <span></span>
-                </div>
-                <div className="browser-url">rootlens dashboard</div>
-              </div>
-              <div className="screenshot-image">
-                <img
-                  src="/dashboard-preview.png"
-                  alt="RootLens dashboard showing root cause analysis results"
-                  className="dashboard-preview-img"
-                />
-              </div>
-            </div>
-          </div>
-        </div>
-      </section>
-
-      <section className="section credibility-section">
-        <div className="container">
-          <div className="section-header">
-            <h2>Built for Kubernetes-Native Teams</h2>
-            <p>Designed for DevOps engineers working with KEDA autoscaling</p>
-          </div>
-          <div className="tech-stack">
-            <span className="tech-badge">
-              <img src="https://upload.wikimedia.org/wikipedia/commons/thumb/3/39/Kubernetes_logo_without_workmark.svg/3840px-Kubernetes_logo_without_workmark.svg.png" alt="Kubernetes" loading="lazy" />
-            </span>
-            <span className="tech-badge">
-              <img src="https://keda.sh/img/logos/keda-icon-color.png" alt="KEDA" loading="lazy" />
-            </span>
-            <span className="tech-badge">
-              <img src="https://www.rabbitmq.com/assets/files/rabbitmq-logo-e91cacd38fcef5219149bc5cfa10b384.svg" alt="RabbitMQ" loading="lazy" />
-            </span>
-            <span className="tech-badge">
-              <img src="https://upload.wikimedia.org/wikipedia/commons/thumb/3/38/Prometheus_software_logo.svg/1280px-Prometheus_software_logo.svg.png" alt="Prometheus" loading="lazy" />
-            </span>
-            <span className="tech-badge">
-              <img src="https://go.dev/blog/go-brand/Go-Logo/PNG/Go-Logo_Blue.png" alt="Go" loading="lazy" />
-            </span>
-            <span className="tech-badge">
-              <img src="https://upload.wikimedia.org/wikipedia/commons/thumb/a/a7/React-icon.svg/3840px-React-icon.svg.png" alt="React" loading="lazy" />
-            </span>
-          </div>
-        </div>
-      </section>
-
-      <section className="section final-cta-section">
-        <div className="container cta-container">
-          <h2>Stop Guessing. Start Resolving.</h2>
-          <p>Diagnose Kubernetes scaling failures with confidence using RootLens</p>
-          <div className="cta-buttons-row">
-            <Link to="/dashboard" className="btn btn-primary btn-lg">
-              Launch Dashboard
-            </Link>
-            <Link to="/docs" className="btn btn-secondary btn-lg">
-              Read the Docs
-            </Link>
-          </div>
-        </div>
-      </section>
-
-      <footer className="footer-modern">
-        <div className="container">
-          <div className="footer-links-row">
-            <div className="footer-brand">
-              <span className="footer-logo">RootLens</span>
-              <p className="footer-tagline">Kubernetes scaling diagnostics, explained.</p>
-            </div>
-            <div className="footer-nav">
-              <div className="footer-nav-group">
-                <span className="footer-nav-label">Product</span>
-                <Link to="/dashboard">Dashboard</Link>
-                <Link to="/analysis">RCA Results</Link>
-                <Link to="/metrics">Live Metrics</Link>
-              </div>
-              <div className="footer-nav-group">
-                <span className="footer-nav-label">Resources</span>
-                <Link to="/docs">Documentation</Link>
-                <Link to="/docs">API Reference</Link>
-              </div>
-            </div>
-          </div>
-          <div className="footer-bottom">
-            <p>&copy; 2026 RootLens. All rights reserved.</p>
-          </div>
-        </div>
-      </footer>
+      </div>
     </div>
-  );
-};
+  </div>
+);
+
+const Home = () => (
+  <SiteLayout darkHero>
+    <section className="hero">
+      <div className="site-container">
+        <div className="hero-inner reveal">
+          <span className="hero-chip"><IconFlask />Research prototype · KEDA autoscaling</span>
+          <h1>Find out <em>why</em> your pods scaled slowly</h1>
+          <p className="hero-lead">
+            RootLens measures every step between a queue spike and a ready pod, names the delay that dominated,
+            and explains the likely sub-cause with a confidence you can check.
+          </p>
+          <div className="hero-actions">
+            <Link to="/dashboard" className="btn btn-primary btn-lg">Open the dashboard <IconArrowRight /></Link>
+            <a href={REPO_URL} className="btn btn-secondary btn-lg" target="_blank" rel="noopener noreferrer"><IconGithub />View source</a>
+          </div>
+        </div>
+      </div>
+      <Preview />
+    </section>
+
+    <section className="site-section">
+      <div className="site-container">
+        <div className="section-head">
+          <span className="eyebrow">Three delays, one diagnosis</span>
+          <h2>Every slow scale-out has a dominant delay</h2>
+          <p>RootLens splits each new pod’s timeline into three measured intervals. The largest one above its threshold is the root cause.</p>
+        </div>
+        <div className="cards-3">
+          {CAUSES.map((c) => (
+            <div key={c.title} className="feature">
+              <div className="feature-icon">{c.icon}</div>
+              <h3>{c.title}</h3>
+              <p>{c.text}</p>
+              <code>{c.formula}</code>
+            </div>
+          ))}
+        </div>
+      </div>
+    </section>
+
+    <section className="site-section tint">
+      <div className="site-container">
+        <div className="section-head">
+          <span className="eyebrow">How it works</span>
+          <h2>Rules for the cause, a model for the why</h2>
+          <p>
+            The rule engine is deterministic and auditable. The ML explainer adds a sub-cause, and the two are combined
+            into one weighted confidence score that is shown with its formula.
+          </p>
+        </div>
+        <div className="cards-4">
+          {STEPS.map((s, i) => (
+            <div key={s.title} className="feature">
+              <span className="feature-step">STEP {i + 1}</span>
+              <div className="feature-icon">{s.icon}</div>
+              <h3>{s.title}</h3>
+              <p>{s.text}</p>
+            </div>
+          ))}
+        </div>
+      </div>
+    </section>
+
+    <section className="site-section">
+      <div className="site-container">
+        <div className="section-head">
+          <span className="eyebrow">Measured, not claimed</span>
+          <h2>How accurate are the explainers?</h2>
+          <p>Leave-one-out cross-validation on fault-injection runs from a single-node Minikube cluster, with 95% confidence intervals.</p>
+        </div>
+        <div className="card results">
+          <div className="table-wrap">
+            <table className="table">
+              <thead><tr><th>Explainer</th><th className="num">Accuracy</th><th className="num">95% CI</th><th className="num">Runs</th><th>Status</th><th>Caveat</th></tr></thead>
+              <tbody>
+                {RESULTS.map((r) => (
+                  <tr key={r.model}>
+                    <td>{r.model}</td><td className="num">{r.acc}</td><td className="num">{r.ci}</td><td className="num">{r.n}</td>
+                    <td>{r.status}</td><td>{r.note}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+        <p className="caption" style={{ marginTop: 14 }}>
+          Full method and limitations: <Link to="/research">Research</Link> · <a href={AUDIT_URL} target="_blank" rel="noopener noreferrer">Accuracy audit</a>
+        </p>
+      </div>
+    </section>
+
+    <section className="site-section tint">
+      <div className="site-container">
+        <div className="section-head center">
+          <span className="eyebrow">Built with</span>
+          <h2>Kubernetes-native, end to end</h2>
+        </div>
+        <div className="stack">
+          {['Go', 'Kubernetes', 'KEDA', 'RabbitMQ', 'Python', 'scikit-learn', 'Flask', 'React', 'Prometheus'].map((t) => <span key={t}>{t}</span>)}
+        </div>
+      </div>
+    </section>
+
+    <section className="site-section">
+      <div className="site-container">
+        <div className="cta">
+          <h2>Try it without a cluster</h2>
+          <p>With no cluster connected, the dashboard runs in demo mode on simulated scale-ups, clearly labelled.</p>
+          <div className="hero-actions" style={{ marginTop: 0 }}>
+            <Link to="/dashboard" className="btn btn-primary btn-lg">Open the dashboard <IconArrowRight /></Link>
+            <Link to="/docs" className="btn btn-secondary btn-lg" style={{ background: 'rgba(255,255,255,.1)', color: '#fff', borderColor: 'rgba(255,255,255,.25)', boxShadow: 'none' }}><IconLayers />Read the docs</Link>
+          </div>
+        </div>
+      </div>
+    </section>
+  </SiteLayout>
+);
 
 export default Home;

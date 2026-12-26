@@ -1,0 +1,105 @@
+/*
+ * RootLens design tokens.
+ * Datadog-style workspace (dark navy navigation, light data canvas) with an
+ * iOS feel: system type, generous radii, soft depth and eased motion.
+ */
+:root {
+  color-scheme: light;
+
+  /* Brand blue ramp */
+  --blue-25: #f5f9ff;
+  --blue-50: #ecf3ff;
+  --blue-100: #d9e7ff;
+  --blue-200: #b5d0ff;
+  --blue-300: #85b1ff;
+  --blue-400: #4f8cfb;
+  --blue-500: #1f6feb;
+  --blue-600: #145bd1;
+  --blue-700: #1048a8;
+  --blue-800: #0f3a82;
+  --blue-900: #0c2a5c;
+
+  /* Navigation (the "Datadog purple" slot, in navy) */
+  --nav-bg: #0b1a33;
+  --nav-bg-2: #102446;
+  --nav-border: rgba(255, 255, 255, 0.08);
+  --nav-text: rgba(226, 234, 248, 0.72);
+  --nav-text-strong: #ffffff;
+  --nav-active: rgba(79, 140, 251, 0.18);
+
+  /* Surfaces */
+  --canvas: #f4f6fa;
+  --surface: #ffffff;
+  --surface-sunken: #f7f9fc;
+  --surface-hover: #f1f5fb;
+  --border: #e3e8f0;
+  --border-strong: #cfd7e3;
+  --grid: #edf1f6;
+
+  /* Text */
+  --text: #0f1b2d;
+  --text-2: #51617a;
+  --text-3: #8392a8;
+  --text-on-brand: #ffffff;
+
+  /* Status (reserved: always paired with an icon or label) */
+  --ok: #12a150;
+  --ok-bg: #e8f7ee;
+  --warn: #c27803;
+  --warn-bg: #fff6e0;
+  --bad: #d92d20;
+  --bad-bg: #fdeceb;
+  --info: var(--blue-600);
+  --info-bg: var(--blue-50);
+
+  /* Data viz */
+  --series-1: var(--blue-500);
+  --series-1-fill: rgba(31, 111, 235, 0.12);
+  --reference: #64748b;
+
+  /* Type */
+  --font: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter", "Segoe UI", system-ui, sans-serif;
+  --font-display: -apple-system, BlinkMacSystemFont, "SF Pro Display", "Inter", "Segoe UI", system-ui, sans-serif;
+  --font-mono: ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, monospace;
+
+  /* Shape */
+  --r-xs: 6px;
+  --r-sm: 8px;
+  --r-md: 12px;
+  --r-lg: 16px;
+  --r-xl: 22px;
+  --r-pill: 999px;
+
+  /* Depth */
+  --shadow-xs: 0 1px 2px rgba(15, 27, 45, 0.05);
+  --shadow-sm: 0 1px 2px rgba(15, 27, 45, 0.04), 0 2px 8px rgba(15, 27, 45, 0.04);
+  --shadow-md: 0 2px 6px rgba(15, 27, 45, 0.05), 0 10px 28px rgba(15, 27, 45, 0.08);
+  --shadow-lg: 0 12px 40px rgba(12, 31, 63, 0.18), 0 2px 8px rgba(12, 31, 63, 0.08);
+  --ring: 0 0 0 3px rgba(31, 111, 235, 0.28);
+
+  /* Motion (iOS-like easing) */
+  --ease: cubic-bezier(0.22, 1, 0.36, 1);
+  --ease-sheet: cubic-bezier(0.32, 0.72, 0, 1);
+  --t-fast: 140ms;
+  --t: 240ms;
+  --t-slow: 420ms;
+
+  /* Layout */
+  --sidebar-w: 232px;
+  --sidebar-w-collapsed: 72px;
+  --topbar-h: 60px;
+  --tabbar-h: 64px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --t-fast: 0ms;
+    --t: 0ms;
+    --t-slow: 0ms;
+  }
+  *, *::before, *::after {
+    animation-duration: 0.001ms !important;
+    animation-iteration-count: 1 !important;
+    scroll-behavior: auto !important;
+  }
+}

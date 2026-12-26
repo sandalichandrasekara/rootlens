@@ -1,207 +1,157 @@
-import React, { useState, useEffect } from 'react';
+import React from 'react';
 import { Link } from 'react-router-dom';
-import { healthCheck, getRCAHistory } from '../services/api';
-import '../styles/pages/Dashboard.css';
+import { getMetrics, getRCAHistory } from '../services/api';
+import { useHealth } from '../context/HealthContext';
+import usePolling from '../hooks/usePolling';
+import { Widget, Badge, Notice, Meter, EmptyState } from './ui';
+import {
+  IconServer, IconCube, IconQueue, IconBrain, IconArrowRight, IconSearch,
+} from './ui/icons';
+import {
+  rootCauseLabel, subCauseLabel, isDetermined, pct, timeOf, DATA_SOURCES, explainerStatus,
+} from '../lib/rca';
+import '../styles/pages.css';
+
+const serviceStates = (health, reachable, loading) => {
+  if (loading && !health) {
+    const pending = { state: 'Checking…', dot: 'pending' };
+    return { api: pending, k8s: pending, mq: pending, ml: pending };
+  }
+  if (!reachable) {
+    const unknown = { state: 'Unknown', dot: 'pending', detail: 'API not reachable' };
+    return { api: { state: 'Unreachable', dot: 'bad', detail: 'Check REACT_APP_API_URL and CORS' }, k8s: unknown, mq: unknown, ml: unknown };
+  }
+  const ml = health.ml_service || {};
+  return {
+    api: { state: health.status === 'healthy' ? 'Healthy' : 'Degraded', dot: health.status === 'healthy' ? 'ok' : 'warn', detail: health.mode === 'live' ? 'Live mode' : 'Demo mode' },
+    k8s: health.kubernetes?.connected
+      ? { state: 'Connected', dot: 'ok', detail: health.keda?.connected ? 'KEDA ScaledObject readable' : 'KEDA not readable' }
+      : { state: 'Not connected', dot: 'warn', detail: 'Pod timings are simulated' },
+    mq: health.rabbitmq?.connected
+      ? { state: 'Connected', dot: 'ok', detail: 'Queue depth is live' }
+      : { state: 'Not connected', dot: 'warn', detail: 'Queue depth is simulated' },
+    ml: !ml.enabled
+      ? { state: 'Disabled', dot: 'warn', detail: 'Rule engine only' }
+      : ml.available
+        ? { state: 'Available', dot: 'ok', detail: 'Sub-cause explainers loaded' }
+        : { state: 'Unavailable', dot: 'bad', detail: 'Falling back to rule engine' },
+  };
+};
+
+const Service = ({ icon, name, s }) => (
+  <div className="card service">
+    <div className="service-icon">{icon}</div>
+    <div>
+      <div className="service-name">{name}</div>
+      <div className="service-state"><span className={`dot dot-${s.dot}`} />{s.state}</div>
+      {s.detail && <div className="service-detail">{s.detail}</div>}
+    </div>
+  </div>
+);
+
+const LatestDiagnosis = ({ result }) => {
+  if (!result) {
+    return (
+      <EmptyState icon={<IconSearch />} title="No diagnosis yet"
+        action={<Link to="/workload" className="btn btn-primary btn-sm">Generate a workload</Link>}>
+        Publish a message spike, then run an analysis to see why scaling was slow.
+      </EmptyState>
+    );
+  }
+  const source = DATA_SOURCES[result.data_source];
+  const status = explainerStatus(result.method_agreement);
+  return (
+    <div className="diagnosis">
+      <div>
+        <div className="diagnosis-eyebrow">Root cause · {timeOf(result.detected_at)}</div>
+        <div className="diagnosis-cause">{rootCauseLabel(result.root_cause)}</div>
+        {result.root_cause !== 'UNKNOWN' && (
+          <div className="diagnosis-sub">
+            Sub-cause: <strong>{isDetermined(result) ? subCauseLabel(result.sub_cause) : 'Undetermined'}</strong>
+          </div>
+        )}
+      </div>
+      <div>
+        <div className="confidence-big">
+          <span className="stat-value">{pct(result.final_confidence)}</span>
+          <span className="muted">final confidence</span>
+        </div>
+        <Meter value={result.final_confidence} label="Final confidence" />
+      </div>
+      <div className="diagnosis-badges">
+        {source && <Badge tone={source.tone}>{source.label}</Badge>}
+        <Badge tone={status.tone}>{status.label}</Badge>
+      </div>
+    </div>
+  );
+};
 
 const Dashboard = () => {
-  const [systemStatus, setSystemStatus] = useState({
-    cluster: 'Checking...',
-    monitoring: 'Checking...',
-    rcaEngine: 'Checking...',
-    mode: null
-  });
-  const [latestRCA, setLatestRCA] = useState(null);
-
-  useEffect(() => {
-    const fetchHealthStatus = async () => {
-      try {
-        const response = await healthCheck();
-        const data = response.data;
-        setSystemStatus({
-          cluster: data.kubernetes?.connected ? 'Active' : 'Disconnected',
-          monitoring: data.rabbitmq?.connected ? 'Running' : 'Disconnected',
-          rcaEngine: !data.ml_service?.enabled ? 'Rules only'
-            : data.ml_service?.available ? 'Ready' : 'Rules only (ML unavailable)',
-          mode: data.mode
-        });
-      } catch (error) {
-        setSystemStatus({
-          cluster: 'API unreachable',
-          monitoring: 'Unknown',
-          rcaEngine: 'Unknown',
-          mode: null
-        });
-      }
-    };
-
-    fetchHealthStatus();
-    const interval = setInterval(fetchHealthStatus, 30000);
-    return () => clearInterval(interval);
-  }, []);
-
-  useEffect(() => {
-    const fetchLatestRCA = async () => {
-      try {
-        const res = await getRCAHistory();
-        const history = res.data;
-        if (history && history.length > 0) {
-          setLatestRCA(history[history.length - 1]);
-        }
-      } catch {
-        // The System Overview section already reports an unreachable API.
-      }
-    };
-    fetchLatestRCA();
-  }, []);
+  const { health, reachable, loading } = useHealth();
+  const metrics = usePolling(async () => (await getMetrics()).data, 5000);
+  const history = usePolling(async () => (await getRCAHistory()).data, 10000);
+  const s = serviceStates(health, reachable, loading);
+  const latest = history.data?.length ? history.data[history.data.length - 1] : null;
+  const m = metrics.data;
 
   return (
-    <div className="dashboard-home">
-      <section className="welcome-section">
-        <h1>Welcome to RootLens</h1>
-        <p className="welcome-description">
-          Your intelligent diagnostic platform for Kubernetes autoscaling.
-          Uncover hidden bottlenecks, pinpoint scaling delays, and optimize your cluster performance.
-        </p>
-      </section>
-
-      <section className="quick-actions-section">
-        <h2>Quick Actions</h2>
-        <div className="quick-actions-grid">
-          <Link to="/workload" className="quick-action-card">
-            <div className="action-icon">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                <polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/>
-              </svg>
-            </div>
-            <h3>Generate Workloads</h3>
-            <p>Simulate traffic and test autoscaling behavior</p>
-          </Link>
-
-          <Link to="/metrics" className="quick-action-card">
-            <div className="action-icon">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                <path d="M22 12h-4l-3 9L9 3l-3 9H2"/>
-              </svg>
-            </div>
-            <h3>View Live Metrics</h3>
-            <p>Monitor real-time cluster and queue metrics</p>
-          </Link>
-
-          <Link to="/analysis" className="quick-action-card">
-            <div className="action-icon">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                <circle cx="11" cy="11" r="8"/>
-                <path d="M21 21l-4.35-4.35"/>
-                <path d="M11 8v6"/>
-                <path d="M8 11h6"/>
-              </svg>
-            </div>
-            <h3>View RCA Results</h3>
-            <p>Analyze root causes of scaling delays</p>
-          </Link>
-        </div>
-      </section>
-
-      {latestRCA && (
-        <section className="latest-rca-section">
-          <h2>Latest Diagnosis</h2>
-          <div className="latest-rca-card">
-            <div className="latest-rca-info">
-              <div className="latest-rca-cause">
-                <span className="latest-rca-label">Root Cause</span>
-                <span className="latest-rca-value">
-                  {{
-                    'POD_COLD_START': 'Cold Start',
-                    'SCHEDULING_CONTENTION': 'Scheduling Contention',
-                    'METRIC_PROPAGATION_LAG': 'Metric Propagation Lag',
-                    'UNKNOWN': 'Unknown'
-                  }[latestRCA.root_cause] || latestRCA.root_cause}
-                </span>
-              </div>
-              <div className="latest-rca-confidence">
-                <span className="latest-rca-label">Confidence</span>
-                <span className="latest-rca-value">
-                  {((latestRCA.final_confidence || 0) * 100).toFixed(1)}%
-                  {latestRCA.data_source === 'simulated' && ' (simulated)'}
-                </span>
-              </div>
-              {latestRCA.detected_at && (
-                <div className="latest-rca-time">
-                  <span className="latest-rca-label">Detected</span>
-                  <span className="latest-rca-value secondary">
-                    {new Date(latestRCA.detected_at).toLocaleTimeString()}
-                  </span>
-                </div>
-              )}
-            </div>
-            <Link to="/analysis" className="btn btn-secondary btn-sm">View Details</Link>
-          </div>
-        </section>
+    <div className="page">
+      {reachable && health?.mode === 'demo' && (
+        <Notice tone="warn" title="Demo mode">
+          No Kubernetes cluster or RabbitMQ is connected, so workloads and analyses use simulated data.
+          Every simulated result is labelled.
+        </Notice>
       )}
 
-      <section className="system-overview-section">
-        <h2>System Overview</h2>
-        {systemStatus.mode === 'demo' && (
-          <p className="welcome-description">
-            Demo mode: no Kubernetes cluster or RabbitMQ is connected, so workloads and analyses use
-            simulated data. Results are labelled as simulated.
-          </p>
-        )}
-        <div className="status-grid">
-          <div className="status-card">
-            <div className={`status-indicator ${systemStatus.cluster === 'Active' ? 'active' : systemStatus.cluster === 'Checking...' ? 'pending' : 'inactive'}`}></div>
-            <div className="status-info">
-              <span className="status-label">Kubernetes</span>
-              <span className="status-value">{systemStatus.cluster}</span>
-            </div>
-          </div>
+      <div className="grid grid-4">
+        <Service icon={<IconServer />} name="API server" s={s.api} />
+        <Service icon={<IconCube />} name="Kubernetes" s={s.k8s} />
+        <Service icon={<IconQueue />} name="RabbitMQ" s={s.mq} />
+        <Service icon={<IconBrain />} name="ML explainer" s={s.ml} />
+      </div>
 
-          <div className="status-card">
-            <div className={`status-indicator ${systemStatus.monitoring === 'Running' ? 'active' : systemStatus.monitoring === 'Checking...' ? 'pending' : 'inactive'}`}></div>
-            <div className="status-info">
-              <span className="status-label">RabbitMQ</span>
-              <span className="status-value">{systemStatus.monitoring}</span>
-            </div>
-          </div>
+      <div className="grid grid-main-side">
+        <Widget title="Latest diagnosis"
+          action={latest && <Link to="/analysis" className="btn btn-ghost btn-sm">Details <IconArrowRight /></Link>}>
+          <LatestDiagnosis result={latest} />
+        </Widget>
 
-          <div className="status-card">
-            <div className={`status-indicator ${systemStatus.rcaEngine === 'Ready' ? 'active' : systemStatus.rcaEngine === 'Checking...' ? 'pending' : systemStatus.rcaEngine.startsWith('Rules') ? 'pending' : 'inactive'}`}></div>
-            <div className="status-info">
-              <span className="status-label">RCA Engine</span>
-              <span className="status-value">{systemStatus.rcaEngine}</span>
-            </div>
-          </div>
+        <Widget title="Scaling state" subtitle={m ? `Updated ${timeOf(m.timestamp)}` : 'Waiting for data'}
+          action={<Link to="/metrics" className="btn btn-ghost btn-sm">Live <IconArrowRight /></Link>}>
+          {m ? (
+            <dl className="kv">
+              <dt>Queue depth</dt><dd>{m.queue_depth.toLocaleString()} msgs</dd>
+              <dt>Ready pods</dt><dd>{m.ready_pod_count ?? 0} / {m.pod_count ?? 0}</dd>
+              <dt>Desired replicas</dt><dd>{m.desired_replicas}</dd>
+              <dt>Threshold</dt><dd>{m.queue_threshold || 50} msgs / replica</dd>
+              <dt>Source</dt><dd>{m.data_source === 'live' ? 'Live' : 'Simulated'}</dd>
+            </dl>
+          ) : (
+            <p className="caption">{metrics.error ? `Could not load metrics: ${metrics.error.message}` : 'Loading…'}</p>
+          )}
+        </Widget>
+      </div>
+
+      <div>
+        <h2 className="section-title">Diagnose a scaling delay</h2>
+        <div className="steps">
+          <Link to="/workload" className="card step">
+            <span className="step-num">1</span>
+            <div><h3>Generate a workload</h3><p>Publish a message spike so KEDA scales the consumers.</p></div>
+            <span className="step-arrow"><IconArrowRight /></span>
+          </Link>
+          <Link to="/metrics" className="card step">
+            <span className="step-num">2</span>
+            <div><h3>Watch it scale</h3><p>Follow queue depth and ready vs desired replicas.</p></div>
+            <span className="step-arrow"><IconArrowRight /></span>
+          </Link>
+          <Link to="/analysis" className="card step">
+            <span className="step-num">3</span>
+            <div><h3>Run root cause analysis</h3><p>See which delay dominated, and why.</p></div>
+            <span className="step-arrow"><IconArrowRight /></span>
+          </Link>
         </div>
-      </section>
-
-      <section className="workflow-section">
-        <h2>How to Use RootLens</h2>
-        <div className="workflow-steps">
-          <div className="workflow-step">
-            <div className="step-number">1</div>
-            <div className="step-content">
-              <h4>Generate Workload</h4>
-              <p>Create synthetic traffic to trigger autoscaling events</p>
-            </div>
-          </div>
-          <div className="workflow-arrow">→</div>
-          <div className="workflow-step">
-            <div className="step-number">2</div>
-            <div className="step-content">
-              <h4>Observe Metrics</h4>
-              <p>Watch real-time metrics as your cluster responds</p>
-            </div>
-          </div>
-          <div className="workflow-arrow">→</div>
-          <div className="workflow-step">
-            <div className="step-number">3</div>
-            <div className="step-content">
-              <h4>Analyze Results</h4>
-              <p>View RCA to understand scaling delays</p>
-            </div>
-          </div>
-        </div>
-      </section>
+      </div>
     </div>
   );
 };

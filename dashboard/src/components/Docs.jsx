@@ -1,241 +1,167 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
-import Navbar from './Navbar';
+import SiteLayout from './site/SiteLayout';
+import { Notice } from './ui';
+import { REPO_URL } from '../lib/rca';
+
+const SECTIONS = [
+  ['quick-start', 'Quick start'],
+  ['modes', 'Demo and live mode'],
+  ['dashboard', 'Using the dashboard'],
+  ['reading', 'Reading a diagnosis'],
+  ['api', 'API reference'],
+  ['config', 'Configuration'],
+  ['deploy', 'Deploying the dashboard'],
+  ['troubleshooting', 'Troubleshooting'],
+];
+
+const useActiveSection = (ids) => {
+  const [active, setActive] = useState(ids[0]);
+  useEffect(() => {
+    if (typeof IntersectionObserver === 'undefined') return undefined;
+    const observer = new IntersectionObserver(
+      (entries) => {
+        const visible = entries.filter((e) => e.isIntersecting).sort((a, b) => a.boundingClientRect.top - b.boundingClientRect.top);
+        if (visible[0]) setActive(visible[0].target.id);
+      },
+      { rootMargin: '-80px 0px -65% 0px' }
+    );
+    ids.forEach((id) => { const el = document.getElementById(id); if (el) observer.observe(el); });
+    return () => observer.disconnect();
+  }, [ids]);
+  return active;
+};
+
+const ids = SECTIONS.map(([id]) => id);
 
 const Docs = () => {
+  const active = useActiveSection(ids);
   return (
-    <div className="home-modern">
-      <Navbar />
-
-      <section className="page-hero">
-        <div className="container">
-          <div className="hero-badge">Kubernetes Scaling Intelligence</div>
-          <h1>Documentation</h1>
-          <p>Complete installation, configuration, and usage guide for RootLens</p>
+    <SiteLayout title="Docs">
+      <section className="page-head">
+        <div className="site-container">
+          <span className="eyebrow">Documentation</span>
+          <h1>Run and use RootLens</h1>
+          <p>Start it locally in demo mode, connect it to a cluster, and read what a diagnosis tells you.</p>
         </div>
       </section>
 
-      <section className="section docs-section">
-        <div className="container docs-container">
-          <div className="docs-block">
-            <h2>Quick Start</h2>
-            <ol className="docs-steps">
-              <li>
-                <strong>Install the backend service</strong>
-                <p>Deploy the RootLens backend to your Kubernetes cluster using Helm or kubectl manifests.</p>
-              </li>
-              <li>
-                <strong>Configure KEDA scaler</strong>
-                <p>Set up a RabbitMQ scaler with KEDA and configure the queue name and metrics thresholds.</p>
-              </li>
-              <li>
-                <strong>Access the dashboard</strong>
-                <p>Open the web dashboard and navigate to the Dashboard page to verify metrics are being collected.</p>
-              </li>
-              <li>
-                <strong>Run your first RCA</strong>
-                <p>Generate a workload and run Root Cause Analysis to identify any scaling bottlenecks.</p>
-              </li>
-            </ol>
+      <div className="site-container docs-layout">
+        <nav className="docs-toc" aria-label="On this page">
+          <span>On this page</span>
+          {SECTIONS.map(([id, label]) => (
+            <a key={id} href={`#${id}`} className={active === id ? 'is-active' : ''}>{label}</a>
+          ))}
+        </nav>
+
+        <article className="prose">
+          <h2 id="quick-start">Quick start</h2>
+          <p>Three processes, no cluster required. Clone the <a href={REPO_URL} target="_blank" rel="noopener noreferrer">repository</a>, then:</p>
+          <pre><code>{`# 1. ML explainer service (:5000)
+cd ml-integration && pip install -r requirements.txt
+gunicorn --bind :5000 predictor_service:app
+
+# 2. API server (:8080)
+make run
+
+# 3. Dashboard (:3000)
+cd dashboard && npm ci && npm start`}</code></pre>
+          <p>For the full stack (RabbitMQ, ML service, API, dashboard, Prometheus and Grafana) use Docker Compose:</p>
+          <pre><code>RABBITMQ_PASSWORD=change-me docker compose up --build</code></pre>
+
+          <h2 id="modes">Demo and live mode</h2>
+          <p>
+            The API decides its mode at runtime. When both RabbitMQ and Kubernetes are reachable it runs in <strong>live
+            mode</strong> and analyses real pods. Otherwise it runs in <strong>demo mode</strong>: workloads only change a
+            simulated queue depth, and analyses use fixed, simulated scale-up timelines.
+          </p>
+          <Notice title="Simulated results are always labelled">
+            Every metrics sample and analysis carries a <code>data_source</code> of <code>live</code>, <code>simulated</code> or
+            <code>synthetic</code>. The dashboard shows it as a badge, and the top bar shows the current mode.
+          </Notice>
+          <p>
+            For live mode on Minikube, install KEDA and apply <code>deployments/kubernetes/</code>. The API reads cluster state
+            with a read-only service account in the cluster, or with <code>KUBECONFIG</code> / <code>~/.kube/config</code> outside it.
+          </p>
+
+          <h2 id="dashboard">Using the dashboard</h2>
+          <ol>
+            <li><strong>Overview</strong> shows whether the API, Kubernetes, RabbitMQ and the ML explainer are connected, and the latest diagnosis.</li>
+            <li><strong>Workloads</strong> publishes a message spike. Expected replicas are the message count divided by the ScaledObject’s threshold, capped at 10.</li>
+            <li><strong>Live Metrics</strong> polls every 2 seconds: queue depth, ready against desired replicas, and message rate. Switch to the table view or export CSV for the raw samples.</li>
+            <li><strong>Root Cause</strong> runs an analysis and keeps the history in memory on the API.</li>
+          </ol>
+          <p>Wait 10–15 seconds after generating a workload so KEDA can react before you run an analysis.</p>
+
+          <h2 id="reading">Reading a diagnosis</h2>
+          <div className="table-wrap">
+            <table className="table">
+              <thead><tr><th>Field</th><th>Meaning</th></tr></thead>
+              <tbody>
+                <tr><td>Root cause</td><td>The largest of the three measured delays that is above its threshold. <em>No scaling delay detected</em> means none was.</td></tr>
+                <tr><td>Measured delays</td><td>Each delay for the slowest new pod, with its threshold drawn as a dashed line.</td></tr>
+                <tr><td>Final confidence</td><td><code>rule weight × rule confidence + ML weight × ML confidence</code>, shown with its formula. It is a confidence, not an accuracy.</td></tr>
+                <tr><td>Sub-cause</td><td>The ML explainer’s most likely class. Below 50% it is shown as undetermined and no targeted recommendation is made.</td></tr>
+                <tr><td>Model accuracy note</td><td>The explainer’s cross-validated accuracy and its main caveat, returned by the ML service.</td></tr>
+              </tbody>
+            </table>
           </div>
 
-          <div className="docs-block">
-            <h2>Installation</h2>
-
-            <h3>Prerequisites</h3>
-            <ul className="docs-list">
-              <li>Kubernetes 1.19+</li>
-              <li>KEDA 2.0+ deployed on the cluster</li>
-              <li>RabbitMQ message queue (3.8+)</li>
-              <li>Prometheus (optional, for metrics collection)</li>
-            </ul>
-
-            <h3>Backend Deployment</h3>
-            <p>Clone the RootLens repository and deploy the backend service:</p>
-            <pre className="docs-code">
-{`# Clone the repository
-git clone https://github.com/rootlens/rootlens.git
-cd rootlens
-
-# Deploy using Go backend
-go run cmd/server/main.go
-
-# Or build and run
-go build -o rootlens ./cmd/server
-./rootlens`}
-            </pre>
-
-            <h3>Dashboard Setup</h3>
-            <p>The dashboard is typically deployed as part of the backend service. Access it at:</p>
-            <pre className="docs-code">
-{`# Forward the dashboard port from your cluster:
-kubectl port-forward -n rootlens svc/rootlens-web 3000:3000
-
-# Then open:
-http://localhost:3000`}
-            </pre>
+          <h2 id="api">API reference</h2>
+          <div className="table-wrap">
+            <table className="table">
+              <thead><tr><th>Endpoint</th><th>Description</th></tr></thead>
+              <tbody>
+                <tr><td><code>GET /api/health</code></td><td>Status, mode, and connectivity of RabbitMQ, Kubernetes, KEDA and the ML service.</td></tr>
+                <tr><td><code>GET /api/metrics</code></td><td>Queue depth, consumers, pods (total and ready), desired replicas and their source, message rate.</td></tr>
+                <tr><td><code>POST /api/rca/run</code></td><td>Run an analysis. <code>400 NO_WORKLOAD</code> when the queue is empty.</td></tr>
+                <tr><td><code>POST /api/rca/test</code></td><td>Analyse supplied delays (<code>cold_start_delay_ms</code>, <code>scheduling_delay_ms</code>, <code>metric_lag_ms</code>).</td></tr>
+                <tr><td><code>GET /api/rca/history</code> · <code>/latest</code> · <code>/stats</code></td><td>Stored analyses. <code>latest</code> returns 404 when empty.</td></tr>
+                <tr><td><code>DELETE /api/rca/clear</code></td><td>Clear stored analyses.</td></tr>
+                <tr><td><code>POST /api/workload/generate</code></td><td>Publish messages: <code>{'{"count", "size", "mode"}'}</code>, mode <code>spike</code> or <code>sustained</code>.</td></tr>
+                <tr><td><code>POST /api/workload/purge</code></td><td>Empty the queue.</td></tr>
+                <tr><td><code>GET /healthz</code> · <code>/metrics</code></td><td>Liveness probe and Prometheus metrics.</td></tr>
+              </tbody>
+            </table>
           </div>
 
-          <div className="docs-block">
-            <h2>Configuration</h2>
-            <h3>Environment Variables</h3>
-            <p>Configure RootLens through environment variables:</p>
-            <div className="docs-table-wrapper">
-              <table className="docs-table">
-                <thead>
-                  <tr>
-                    <th>Variable</th>
-                    <th>Default</th>
-                    <th>Description</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  <tr>
-                    <td><code>RABBITMQ_HOST</code></td>
-                    <td>localhost</td>
-                    <td>RabbitMQ hostname</td>
-                  </tr>
-                  <tr>
-                    <td><code>RABBITMQ_PORT</code></td>
-                    <td>5672</td>
-                    <td>RabbitMQ port</td>
-                  </tr>
-                  <tr>
-                    <td><code>QUEUE_NAME</code></td>
-                    <td>default</td>
-                    <td>Queue name to monitor</td>
-                  </tr>
-                  <tr>
-                    <td><code>SCALING_THRESHOLD</code></td>
-                    <td>75</td>
-                    <td>Queue depth % to trigger RCA</td>
-                  </tr>
-                  <tr>
-                    <td><code>COLD_START_TIMEOUT</code></td>
-                    <td>30</td>
-                    <td>Cold start timeout (seconds)</td>
-                  </tr>
-                  <tr>
-                    <td><code>SCHEDULING_TIMEOUT</code></td>
-                    <td>15</td>
-                    <td>Scheduling timeout (seconds)</td>
-                  </tr>
-                </tbody>
-              </table>
-            </div>
+          <h2 id="config">Configuration</h2>
+          <div className="table-wrap">
+            <table className="table">
+              <thead><tr><th>Variable</th><th>Default</th><th>Purpose</th></tr></thead>
+              <tbody>
+                <tr><td><code>PORT</code></td><td>8080</td><td>API port</td></tr>
+                <tr><td><code>ALLOWED_ORIGIN</code></td><td>—</td><td>Extra CORS origins, comma-separated (add the dashboard URL)</td></tr>
+                <tr><td><code>RABBITMQ_HOST</code>, <code>_PORT</code>, <code>_USERNAME</code>, <code>_PASSWORD</code>, <code>_QUEUE</code></td><td>localhost, 5672, guest, guest, rootlens-tasks</td><td>Queue to monitor</td></tr>
+                <tr><td><code>K8S_NAMESPACE</code> / <code>POD_LABEL_SELECTOR</code></td><td>default / app=consumer</td><td>Which pods are analysed</td></tr>
+                <tr><td><code>KEDA_SCALED_OBJECT_NAME</code></td><td>rabbitmq-consumer-scaler</td><td>ScaledObject for threshold and replicas</td></tr>
+                <tr><td><code>ML_SERVICE_URL</code> / <code>ML_ENABLED</code></td><td>http://localhost:5000 / true</td><td>ML explainer service</td></tr>
+                <tr><td><code>ML_RULE_WEIGHT</code> / <code>ML_WEIGHT</code></td><td>0.6 / 0.4</td><td>Confidence weights, normalised to sum to 1</td></tr>
+                <tr><td><code>REACT_APP_API_URL</code></td><td>http://localhost:8080</td><td>Dashboard only: API base URL, set at build time</td></tr>
+              </tbody>
+            </table>
           </div>
 
-          <div className="docs-block">
-            <h2>Usage Guide</h2>
+          <h2 id="deploy">Deploying the dashboard</h2>
+          <p>The dashboard is a static React app; the Go API and ML service need their own host.</p>
+          <ol>
+            <li>Import the repository on Vercel with <code>dashboard/</code> as the project root. <code>vercel.json</code> handles the build and deep links.</li>
+            <li>Set <code>REACT_APP_API_URL</code> to the public API URL and redeploy (it is inlined at build time).</li>
+            <li>Add the dashboard’s domain to the API’s <code>ALLOWED_ORIGIN</code>, or the browser will block requests.</li>
+          </ol>
 
-            <h3>Dashboard</h3>
-            <p>The main overview page showing system health, current metrics, and recent scaling events.</p>
+          <h2 id="troubleshooting">Troubleshooting</h2>
+          <h3>The top bar says “API unreachable”</h3>
+          <p>Check that the API is running, that <code>REACT_APP_API_URL</code> points to it, and that its <code>ALLOWED_ORIGIN</code> includes the dashboard’s origin.</p>
+          <h3>Analyses return “No scaling delay detected”</h3>
+          <p>No pod was created in the last five minutes, or no delay exceeded its threshold. Generate a workload, wait for KEDA to scale, then run it again.</p>
+          <h3>The sub-cause is “Undetermined” or “ML unavailable”</h3>
+          <p>Undetermined means no class reached 50%. ML unavailable means the API could not reach <code>ML_SERVICE_URL</code>; the root cause still comes from the rule engine.</p>
 
-            <h3>Live Metrics</h3>
-            <p>Real-time monitoring of queue depth, pod count, and message rate. Use time range filters to view historical data.</p>
-
-            <h3>RCA Analysis</h3>
-            <p>Click "Run RCA Now" to analyze recent scaling delays. The system will:</p>
-            <ul className="docs-list">
-              <li>Collect metrics from the last scaling event</li>
-              <li>Analyze timing to identify the bottleneck</li>
-              <li>Display the root cause with confidence score</li>
-              <li>Provide evidence and remediation recommendations</li>
-            </ul>
-
-            <h3>Workload Generator</h3>
-            <p>Test autoscaling behavior by generating synthetic workloads. Configure:</p>
-            <ul className="docs-list">
-              <li><strong>Message Count:</strong> Total messages to send (1-10,000)</li>
-              <li><strong>Message Size:</strong> Bytes per message (512-10,000)</li>
-              <li><strong>Spike Mode:</strong> Sends all messages immediately to trigger scaling</li>
-              <li><strong>Purge Queue:</strong> Clear the queue to reset state</li>
-            </ul>
-
-            <h3>RCA History</h3>
-            <p>All analyses are stored and displayed in the RCA Results page. Each entry shows the root cause, confidence score, evidence, and timestamp for every scaling event diagnosed.</p>
-          </div>
-
-          <div className="docs-block">
-            <h2>Troubleshooting</h2>
-
-            <h3>No metrics appearing</h3>
-            <ul className="docs-list">
-              <li>Verify RabbitMQ is accessible from the cluster</li>
-              <li>Check QUEUE_NAME environment variable matches your actual queue</li>
-              <li>Review backend logs: <code>kubectl logs -n rootlens deployment/rootlens-backend</code></li>
-            </ul>
-
-            <h3>RCA analysis returns "Unknown"</h3>
-            <ul className="docs-list">
-              <li>Ensure sufficient data is collected (at least one scaling event)</li>
-              <li>Verify timeout thresholds are correctly configured</li>
-              <li>Check that pod events are being captured by Kubernetes API</li>
-            </ul>
-
-            <h3>Workload generation fails</h3>
-            <ul className="docs-list">
-              <li>Verify RabbitMQ credentials are correct</li>
-              <li>Check queue permissions allow publishing</li>
-              <li>Monitor RabbitMQ memory and connections</li>
-            </ul>
-          </div>
-
-          <div className="docs-block">
-            <h2>Best Practices</h2>
-            <ul className="docs-list highlight">
-              <li><strong>Run regular analyses:</strong> Schedule RCA runs to track trends over time</li>
-              <li><strong>Test before production:</strong> Use Workload Generator to validate changes in non-prod</li>
-              <li><strong>Monitor cold start:</strong> Track pod initialization times during image updates</li>
-              <li><strong>Review reports:</strong> Export reports for incident analysis and postmortems</li>
-              <li><strong>Adjust thresholds:</strong> Fine-tune sensitivity based on your workload characteristics</li>
-            </ul>
-          </div>
-        </div>
-      </section>
-
-      <section className="section final-cta-section">
-        <div className="container cta-container">
-          <h2>Ready to Get Started?</h2>
-          <p>Launch the dashboard and start diagnosing scaling issues</p>
-          <div className="cta-buttons-row">
-            <Link to="/dashboard" className="btn btn-primary btn-lg">
-              Launch Dashboard
-            </Link>
-            <Link to="/contact" className="btn btn-secondary btn-lg">
-              Get Support
-            </Link>
-          </div>
-        </div>
-      </section>
-
-      <footer className="footer-modern">
-        <div className="container">
-          <div className="footer-links-row">
-            <div className="footer-brand">
-              <span className="footer-logo">RootLens</span>
-              <p className="footer-tagline">Kubernetes scaling diagnostics, explained.</p>
-            </div>
-            <div className="footer-nav">
-              <div className="footer-nav-group">
-                <span className="footer-nav-label">Product</span>
-                <Link to="/dashboard">Dashboard</Link>
-                <Link to="/analysis">RCA Results</Link>
-                <Link to="/metrics">Live Metrics</Link>
-              </div>
-              <div className="footer-nav-group">
-                <span className="footer-nav-label">Resources</span>
-                <Link to="/docs">Documentation</Link>
-                <Link to="/docs">API Reference</Link>
-              </div>
-            </div>
-          </div>
-          <div className="footer-bottom">
-            <p>&copy; 2026 RootLens. All rights reserved.</p>
-          </div>
-        </div>
-      </footer>
-    </div>
+          <p style={{ marginTop: 40 }}>Ready? <Link to="/dashboard">Open the dashboard</Link>.</p>
+        </article>
+      </div>
+    </SiteLayout>
   );
 };
 

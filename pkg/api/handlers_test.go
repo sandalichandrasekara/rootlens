@@ -181,6 +181,12 @@ func TestDemoModeMetricsAndHealth(t *testing.T) {
 	if snap.DesiredReplicas != 3 { // ceil(120/50)
 		t.Errorf("desired replicas = %d, want 3", snap.DesiredReplicas)
 	}
+	first := snap.Timestamp
+	time.Sleep(5 * time.Millisecond)
+	decode(t, do(t, h, http.MethodGet, "/api/metrics", ""), &snap)
+	if !snap.Timestamp.After(first) {
+		t.Errorf("demo metrics timestamp did not advance (%v then %v): charts would plot every sample at one time", first, snap.Timestamp)
+	}
 
 	var health struct {
 		Status    string          `json:"status"`

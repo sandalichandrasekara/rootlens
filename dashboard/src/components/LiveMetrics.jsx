@@ -1,300 +1,197 @@
-import React, { useState, useEffect } from 'react';
-import { LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, Legend, ResponsiveContainer, AreaChart, Area } from 'recharts';
-import { Card, ChartContainer } from './index';
+import React, { useCallback, useState } from 'react';
+import {
+  Area, AreaChart, CartesianGrid, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis,
+} from 'recharts';
 import { getMetrics } from '../services/api';
-import '../styles/pages/LiveMetrics.css';
+import usePolling from '../hooks/usePolling';
+import { Widget, Notice, Segmented, Badge, Spinner, EmptyState } from './ui';
+import { IconDownload, IconQueue, IconCube, IconLayers, IconActivity } from './ui/icons';
+import { timeOf } from '../lib/rca';
+import '../styles/pages.css';
 
 const POLL_MS = 2000;
 const HISTORY_POINTS = 30;
 
+const axis = { stroke: 'var(--border)', tick: { fill: 'var(--text-3)', fontSize: 11 }, tickLine: false };
+
+const ChartTooltip = ({ active, payload, label, series }) => {
+  if (!active || !payload?.length) return null;
+  return (
+    <div className="chart-tooltip">
+      <div className="chart-tooltip-time">{label}</div>
+      {series.map((s) => {
+        const p = payload.find((x) => x.dataKey === s.key);
+        if (!p) return null;
+        return (
+          <div className="chart-tooltip-row" key={s.key}>
+            <span className={`legend-line ${s.dashed ? 'dashed' : ''}`} />
+            {s.label}
+            <strong>{Number(p.value).toLocaleString()}{s.unit || ''}</strong>
+          </div>
+        );
+      })}
+    </div>
+  );
+};
+
+const grid = <CartesianGrid stroke="var(--grid)" vertical={false} />;
+const cursor = { stroke: 'var(--border-strong)', strokeWidth: 1 };
+
+const Stat = ({ icon, label, value, unit, meta }) => (
+  <div className="card stat">
+    <div className="stat-label">{icon}{label}</div>
+    <div className="stat-value">{value}{unit && <small>{unit}</small>}</div>
+    {meta && <div className="stat-meta">{meta}</div>}
+  </div>
+);
+
 const LiveMetrics = () => {
-  const [metrics, setMetrics] = useState(null);
   const [history, setHistory] = useState([]);
-  const [loading, setLoading] = useState(true);
-  const [fetchError, setFetchError] = useState(null);
+  const [view, setView] = useState('charts');
 
-  useEffect(() => {
-    const fetchMetrics = async () => {
-      try {
-        const response = await getMetrics();
-        const data = response.data;
-
-        setMetrics(data);
-        setLoading(false);
-        setFetchError(null);
-
-        setHistory(prev => {
-          const newHistory = [...prev, {
-            time: new Date(data.timestamp).toLocaleTimeString(),
-            queueDepth: data.queue_depth,
-            podCount: data.ready_pod_count ?? data.pod_count,
-            desiredReplicas: data.desired_replicas,
-            messageRate: parseFloat((data.message_rate ?? 0).toFixed(2)),
-          }];
-          return newHistory.slice(-HISTORY_POINTS);
-        });
-      } catch (error) {
-        setLoading(false);
-        setFetchError(error.message);
-      }
-    };
-
-    fetchMetrics();
-
-    const interval = setInterval(fetchMetrics, POLL_MS);
-
-    return () => clearInterval(interval);
+  const fetchMetrics = useCallback(async () => {
+    const data = (await getMetrics()).data;
+    setHistory((prev) => [...prev, {
+      time: timeOf(data.timestamp),
+      queueDepth: data.queue_depth,
+      readyPods: data.ready_pod_count ?? data.pod_count,
+      desiredReplicas: data.desired_replicas,
+      messageRate: parseFloat((data.message_rate ?? 0).toFixed(2)),
+    }].slice(-HISTORY_POINTS));
+    return data;
   }, []);
 
-  const handleExportCSV = () => {
-    if (history.length === 0) return;
+  const { data: metrics, error, loading } = usePolling(fetchMetrics, POLL_MS);
 
-    const headers = ['Time', 'Queue Depth', 'Ready Pods', 'Desired Replicas', 'Message Rate'];
-    const rows = history.map(row => [
-      row.time,
-      row.queueDepth,
-      row.podCount,
-      row.desiredReplicas,
-      row.messageRate
-    ]);
-
-    const csvContent = [
-      headers.join(','),
-      ...rows.map(row => row.join(','))
-    ].join('\n');
-
-    const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
-    const link = document.createElement('a');
+  const exportCSV = () => {
+    const header = ['Time', 'Queue Depth', 'Ready Pods', 'Desired Replicas', 'Message Rate'];
+    const rows = history.map((r) => [r.time, r.queueDepth, r.readyPods, r.desiredReplicas, r.messageRate]);
+    const blob = new Blob([[header, ...rows].map((r) => r.join(',')).join('\n')], { type: 'text/csv;charset=utf-8;' });
     const url = URL.createObjectURL(blob);
-    link.setAttribute('href', url);
-    link.setAttribute('download', `rootlens-metrics-${new Date().toISOString().slice(0, 10)}.csv`);
-    link.style.visibility = 'hidden';
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
+    const a = Object.assign(document.createElement('a'), { href: url, download: `rootlens-metrics-${new Date().toISOString().slice(0, 19)}.csv` });
+    a.click();
+    URL.revokeObjectURL(url);
   };
 
-  if (loading) {
-    return (
-      <div className="metrics-loading">
-        <div className="spinner"></div>
-        <p>Loading metrics...</p>
-      </div>
-    );
+  if (loading && !metrics) {
+    return <div className="card"><EmptyState icon={<Spinner />} title="Loading metrics" /></div>;
   }
-
   if (!metrics) {
     return (
-      <div className="metrics-loading">
-        <p style={{ color: 'var(--color-text-secondary)' }}>
-          Unable to load metrics - Make sure the API server is reachable
-        </p>
-      </div>
+      <Notice tone="bad" title="Metrics unavailable">
+        The API server could not be reached{error?.message ? ` (${error.message})` : ''}. Check that it is running and that
+        REACT_APP_API_URL points to it.
+      </Notice>
     );
   }
 
+  const threshold = metrics.queue_threshold || 50;
+  const simulated = metrics.data_source !== 'live';
+
   return (
-    <div className="live-metrics-page">
-      <div className="metrics-filter">
-        <label>
-          Last {history.length} samples, refreshed every {POLL_MS / 1000}s
-          {metrics.data_source === 'simulated' && ' · simulated data (no cluster connected)'}
-          {fetchError && ` · connection lost: ${fetchError}`}
-        </label>
-        <div className="filter-spacer"></div>
-        <button className="export-btn" onClick={handleExportCSV} disabled={history.length === 0}>
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-            <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
-            <polyline points="7 10 12 15 17 10"/>
-            <line x1="12" y1="15" x2="12" y2="3"/>
-          </svg>
-          Export CSV
+    <div className="page">
+      <div className="page-toolbar">
+        <span className="toolbar-meta">
+          <span className={`dot ${error ? 'dot-bad' : 'dot-live'}`} />
+          {error ? `Connection lost: ${error.message}` : `Live · every ${POLL_MS / 1000}s · last ${history.length} samples`}
+        </span>
+        {simulated && <Badge tone="warn">Simulated data</Badge>}
+        <span className="spacer" />
+        <Segmented label="View" value={view} onChange={setView}
+          options={[{ value: 'charts', label: 'Charts' }, { value: 'table', label: 'Table' }]} />
+        <button type="button" className="btn btn-secondary btn-sm" onClick={exportCSV} disabled={!history.length}>
+          <IconDownload />Export CSV
         </button>
       </div>
 
-      <div className="metrics-cards-grid">
-        <Card className="metric-card">
-          <h3>Queue Depth</h3>
-          <div className="metric-large-value">{metrics.queue_depth}</div>
-          <p className="metric-unit">messages</p>
-        </Card>
+      <div className="grid grid-4">
+        <Stat icon={<IconQueue />} label="Queue depth" value={metrics.queue_depth.toLocaleString()} unit=" msgs"
+          meta={`${metrics.consumer_count ?? 0} consumers attached`} />
+        <Stat icon={<IconCube />} label="Ready pods" value={`${metrics.ready_pod_count ?? 0} / ${metrics.pod_count ?? 0}`}
+          meta="ready / total consumer pods" />
+        <Stat icon={<IconLayers />} label="Desired replicas" value={metrics.desired_replicas}
+          meta={metrics.desired_replicas_source === 'keda' ? 'from KEDA' : `estimated: queue depth ÷ ${threshold}`} />
+        <Stat icon={<IconActivity />} label="Message rate" value={(metrics.message_rate ?? 0).toFixed(1)} unit=" msg/s"
+          meta="publish rate" />
+      </div>
 
-        <Card className="metric-card">
-          <h3>Ready Pods</h3>
-          <div className="metric-large-value">
-            {metrics.ready_pod_count ?? 0} / {metrics.pod_count ?? 0}
+      {view === 'table' ? (
+        <Widget title="Samples" subtitle="Newest first" flush>
+          <div className="table-wrap">
+            <table className="table">
+              <thead><tr><th>Time</th><th className="num">Queue depth</th><th className="num">Ready pods</th><th className="num">Desired replicas</th><th className="num">Message rate</th></tr></thead>
+              <tbody>
+                {[...history].reverse().map((r, i) => (
+                  <tr key={`${r.time}-${i}`}>
+                    <td>{r.time}</td><td className="num">{r.queueDepth.toLocaleString()}</td><td className="num">{r.readyPods}</td>
+                    <td className="num">{r.desiredReplicas}</td><td className="num">{r.messageRate}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
           </div>
-          <p className="metric-unit">ready / total consumer pods</p>
-        </Card>
+        </Widget>
+      ) : (
+        <>
+          <div className="grid grid-2">
+            <Widget title="Queue depth" subtitle="Messages waiting in the queue">
+              <div className="chart">
+                <ResponsiveContainer>
+                  <AreaChart data={history} margin={{ top: 8, right: 8, left: -8, bottom: 0 }}>
+                    <defs>
+                      <linearGradient id="queueFill" x1="0" y1="0" x2="0" y2="1">
+                        <stop offset="0%" stopColor="var(--series-1)" stopOpacity={0.22} />
+                        <stop offset="100%" stopColor="var(--series-1)" stopOpacity={0.02} />
+                      </linearGradient>
+                    </defs>
+                    {grid}
+                    <XAxis dataKey="time" {...axis} minTickGap={40} />
+                    <YAxis {...axis} axisLine={false} width={48} allowDecimals={false} />
+                    <Tooltip cursor={cursor} content={<ChartTooltip series={[{ key: 'queueDepth', label: 'Queue depth' }]} />} />
+                    <Area type="monotone" dataKey="queueDepth" stroke="var(--series-1)" strokeWidth={2}
+                      fill="url(#queueFill)" isAnimationActive={false} activeDot={{ r: 4, strokeWidth: 2, stroke: '#fff' }} />
+                  </AreaChart>
+                </ResponsiveContainer>
+              </div>
+            </Widget>
 
-        <Card className="metric-card">
-          <h3>Desired Replicas</h3>
-          <div className="metric-large-value">{metrics.desired_replicas}</div>
-          <p className="metric-unit">
-            {metrics.desired_replicas_source === 'keda'
-              ? 'from KEDA'
-              : `estimated: queue depth ÷ ${metrics.queue_threshold || 50}`}
-          </p>
-        </Card>
+            <Widget title="Replicas" subtitle="Ready pods against KEDA's target"
+              action={<div className="chart-legend"><span><i className="legend-line" />Ready</span><span><i className="legend-line dashed" />Desired</span></div>}>
+              <div className="chart">
+                <ResponsiveContainer>
+                  <LineChart data={history} margin={{ top: 8, right: 8, left: -8, bottom: 0 }}>
+                    {grid}
+                    <XAxis dataKey="time" {...axis} minTickGap={40} />
+                    <YAxis {...axis} axisLine={false} width={48} allowDecimals={false} />
+                    <Tooltip cursor={cursor} content={<ChartTooltip series={[
+                      { key: 'readyPods', label: 'Ready' }, { key: 'desiredReplicas', label: 'Desired', dashed: true },
+                    ]} />} />
+                    <Line type="stepAfter" dataKey="desiredReplicas" stroke="var(--reference)" strokeWidth={1.5}
+                      strokeDasharray="6 4" dot={false} isAnimationActive={false} />
+                    <Line type="stepAfter" dataKey="readyPods" stroke="var(--series-1)" strokeWidth={2}
+                      dot={false} isAnimationActive={false} activeDot={{ r: 4, strokeWidth: 2, stroke: '#fff' }} />
+                  </LineChart>
+                </ResponsiveContainer>
+              </div>
+            </Widget>
+          </div>
 
-        <Card className="metric-card">
-          <h3>Message Rate</h3>
-          <div className="metric-large-value">{(metrics.message_rate ?? 0).toFixed(2)}</div>
-          <p className="metric-unit">messages/sec</p>
-        </Card>
-      </div>
-
-      <div className="charts-grid">
-        <ChartContainer
-          title="Queue Depth Over Time"
-          subtitle="Number of messages waiting in queue"
-          height="400px"
-        >
-          <ResponsiveContainer width="100%" height="100%">
-            <AreaChart
-              data={history}
-              margin={{ top: 10, right: 30, left: 0, bottom: 10 }}
-            >
-              <defs>
-                <linearGradient id="colorQueueDepth" x1="0" y1="0" x2="0" y2="1">
-                  <stop offset="5%" stopColor="var(--color-accent)" stopOpacity={0.8} />
-                  <stop offset="95%" stopColor="var(--color-accent)" stopOpacity={0.1} />
-                </linearGradient>
-              </defs>
-              <CartesianGrid strokeDasharray="3 3" stroke="var(--color-border)" />
-              <XAxis
-                dataKey="time"
-                stroke="var(--color-text-tertiary)"
-                style={{ fontSize: '12px' }}
-              />
-              <YAxis
-                stroke="var(--color-text-tertiary)"
-                style={{ fontSize: '12px' }}
-              />
-              <Tooltip
-                contentStyle={{
-                  backgroundColor: 'var(--color-bg-secondary)',
-                  border: '1px solid var(--color-border)',
-                  borderRadius: '8px',
-                  color: 'var(--color-text-primary)',
-                }}
-                labelStyle={{ color: 'var(--color-text-primary)' }}
-              />
-              <Legend
-                wrapperStyle={{ color: 'var(--color-text-secondary)' }}
-              />
-              <Area
-                type="monotone"
-                dataKey="queueDepth"
-                stroke="var(--color-accent)"
-                fillOpacity={1}
-                fill="url(#colorQueueDepth)"
-                name="Queue Depth"
-              />
-            </AreaChart>
-          </ResponsiveContainer>
-        </ChartContainer>
-
-        <ChartContainer
-          title="Pod Count Over Time"
-          subtitle="Ready replicas vs desired replicas"
-          height="400px"
-        >
-          <ResponsiveContainer width="100%" height="100%">
-            <LineChart
-              data={history}
-              margin={{ top: 10, right: 30, left: 0, bottom: 10 }}
-            >
-              <CartesianGrid strokeDasharray="3 3" stroke="var(--color-border)" />
-              <XAxis
-                dataKey="time"
-                stroke="var(--color-text-tertiary)"
-                style={{ fontSize: '12px' }}
-              />
-              <YAxis
-                stroke="var(--color-text-tertiary)"
-                style={{ fontSize: '12px' }}
-              />
-              <Tooltip
-                contentStyle={{
-                  backgroundColor: 'var(--color-bg-secondary)',
-                  border: '1px solid var(--color-border)',
-                  borderRadius: '8px',
-                  color: 'var(--color-text-primary)',
-                }}
-                labelStyle={{ color: 'var(--color-text-primary)' }}
-              />
-              <Legend
-                wrapperStyle={{ color: 'var(--color-text-secondary)' }}
-              />
-              <Line
-                type="monotone"
-                dataKey="podCount"
-                stroke="var(--color-success)"
-                strokeWidth={2}
-                dot={{ fill: 'var(--color-success)', r: 4 }}
-                activeDot={{ r: 6 }}
-                name="Ready Pods"
-              />
-              <Line
-                type="monotone"
-                dataKey="desiredReplicas"
-                stroke="var(--color-accent)"
-                strokeWidth={2}
-                strokeDasharray="5 5"
-                dot={{ fill: 'var(--color-accent)', r: 4 }}
-                activeDot={{ r: 6 }}
-                name="Desired Replicas"
-              />
-            </LineChart>
-          </ResponsiveContainer>
-        </ChartContainer>
-      </div>
-
-      <ChartContainer
-        title="Message Rate Over Time"
-        subtitle="Throughput in messages per second"
-        height="300px"
-      >
-        <ResponsiveContainer width="100%" height="100%">
-          <LineChart
-            data={history}
-            margin={{ top: 10, right: 30, left: 0, bottom: 10 }}
-          >
-            <CartesianGrid strokeDasharray="3 3" stroke="var(--color-border)" />
-            <XAxis
-              dataKey="time"
-              stroke="var(--color-text-tertiary)"
-              style={{ fontSize: '12px' }}
-            />
-            <YAxis
-              stroke="var(--color-text-tertiary)"
-              style={{ fontSize: '12px' }}
-            />
-            <Tooltip
-              contentStyle={{
-                backgroundColor: 'var(--color-bg-secondary)',
-                border: '1px solid var(--color-border)',
-                borderRadius: '8px',
-                color: 'var(--color-text-primary)',
-              }}
-              labelStyle={{ color: 'var(--color-text-primary)' }}
-            />
-            <Legend
-              wrapperStyle={{ color: 'var(--color-text-secondary)' }}
-            />
-            <Line
-              type="monotone"
-              dataKey="messageRate"
-              stroke="var(--color-warning)"
-              strokeWidth={2}
-              dot={{ fill: 'var(--color-warning)', r: 4 }}
-              activeDot={{ r: 6 }}
-              name="Message Rate (msg/s)"
-            />
-          </LineChart>
-        </ResponsiveContainer>
-      </ChartContainer>
+          <Widget title="Message rate" subtitle="Messages published per second">
+            <div className="chart" style={{ height: 220 }}>
+              <ResponsiveContainer>
+                <LineChart data={history} margin={{ top: 8, right: 8, left: -8, bottom: 0 }}>
+                  {grid}
+                  <XAxis dataKey="time" {...axis} minTickGap={40} />
+                  <YAxis {...axis} axisLine={false} width={48} />
+                  <Tooltip cursor={cursor} content={<ChartTooltip series={[{ key: 'messageRate', label: 'Rate', unit: ' msg/s' }]} />} />
+                  <Line type="monotone" dataKey="messageRate" stroke="var(--series-1)" strokeWidth={2}
+                    dot={false} isAnimationActive={false} activeDot={{ r: 4, strokeWidth: 2, stroke: '#fff' }} />
+                </LineChart>
+              </ResponsiveContainer>
+            </div>
+          </Widget>
+        </>
+      )}
     </div>
   );
 };

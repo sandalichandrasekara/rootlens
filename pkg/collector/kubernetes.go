@@ -28,25 +28,11 @@ func NewK8sCollector(kubeconfigPath, namespace string) (*K8sCollector, error) {
 		return nil, fmt.Errorf("failed to create clientset: %w", err)
 	}
 
-	collector := &K8sCollector{
-		clientset: clientset,
-		namespace: namespace,
-	}
-
-	// Create EventCollector using the same clientset
-	collector.eventCollector = NewEventCollectorWithClientset(clientset, namespace)
-
-	return collector, nil
-}
-
-// SetEventCollector allows setting a custom event collector
-func (k *K8sCollector) SetEventCollector(ec *EventCollector) {
-	k.eventCollector = ec
-}
-
-// GetEventCollector returns the event collector (useful for starting/stopping watching)
-func (k *K8sCollector) GetEventCollector() *EventCollector {
-	return k.eventCollector
+	return &K8sCollector{
+		clientset:      clientset,
+		namespace:      namespace,
+		eventCollector: NewEventCollectorWithClientset(clientset, namespace),
+	}, nil
 }
 
 func (k *K8sCollector) CollectPodMetrics(labelSelector string) ([]types.K8sMetrics, error) {
@@ -96,10 +82,7 @@ func (k *K8sCollector) CollectPodMetrics(labelSelector string) ([]types.K8sMetri
 		// Extract init container duration from pod status
 		metric.InitContainerDuration = k.calculateInitContainerDuration(&pod)
 
-		// Get event-derived metrics if EventCollector is available
-		if k.eventCollector != nil {
-			k.enrichWithEventMetrics(ctx, &metric, pod.Name)
-		}
+		k.enrichWithEventMetrics(ctx, &metric, pod.Name)
 
 		metrics = append(metrics, metric)
 	}
@@ -130,14 +113,9 @@ func (k *K8sCollector) calculateInitContainerDuration(pod *corev1.Pod) time.Dura
 
 // enrichWithEventMetrics adds event-derived metrics to the K8sMetrics
 func (k *K8sCollector) enrichWithEventMetrics(ctx context.Context, metric *types.K8sMetrics, podName string) {
-	// Try to get events from buffer first (faster), fall back to direct API call
-	eventSummary, err := k.eventCollector.GetPodEvents(podName, 10*time.Minute)
-	if err != nil || len(eventSummary.Events) == 0 {
-		// Fall back to direct API call
-		eventSummary, err = k.eventCollector.GetPodEventsDirectly(ctx, podName)
-		if err != nil {
-			return // Silently skip if events unavailable
-		}
+	eventSummary, err := k.eventCollector.GetPodEvents(ctx, podName)
+	if err != nil {
+		return // events are optional enrichment; pod timings still apply
 	}
 
 	// Populate event-derived fields

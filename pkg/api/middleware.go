@@ -72,14 +72,6 @@ func CORSMiddleware(next http.Handler) http.Handler {
 	})
 }
 
-// JSONContentType sets JSON content type header
-func JSONContentType(next http.HandlerFunc) http.HandlerFunc {
-	return func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		next(w, r)
-	}
-}
-
 // EnforceJSONContentType rejects POST/PUT/PATCH requests that don't declare
 // Content-Type: application/json. This is the standard CSRF defence for JSON
 // APIs — browsers cannot send application/json cross-origin without a CORS

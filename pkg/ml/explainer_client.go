@@ -172,15 +172,3 @@ func (c *ExplainerClient) GetExplainersStatus(ctx context.Context) (*ExplainersS
 
 	return &status, nil
 }
-
-// IsExplainerAvailable checks if a specific explainer is available
-func (c *ExplainerClient) IsExplainerAvailable(ctx context.Context, explainerName string) bool {
-	status, err := c.GetExplainersStatus(ctx)
-	if err != nil {
-		c.Logger.Debugf("Failed to get explainer status: %v", err)
-		return false
-	}
-
-	available, exists := status.Explainers[explainerName]
-	return exists && available
-}

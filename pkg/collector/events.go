@@ -6,12 +6,10 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
-	"sync"
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/apimachinery/pkg/watch"
 	"k8s.io/client-go/kubernetes"
 )
 
@@ -107,225 +105,15 @@ type PodEventSummary struct {
 	HasErrors   bool `json:"has_errors"`
 }
 
-// RingBuffer stores events with automatic expiration
-type RingBuffer struct {
-	events []corev1.Event
-	mu     sync.RWMutex
-	maxAge time.Duration
-}
-
-// NewRingBuffer creates a buffer that keeps events for maxAge duration
-func NewRingBuffer(maxAge time.Duration) *RingBuffer {
-	return &RingBuffer{
-		events: make([]corev1.Event, 0, 1000),
-		maxAge: maxAge,
-	}
-}
-
-// Add inserts an event and removes expired ones
-func (rb *RingBuffer) Add(event corev1.Event) {
-	rb.mu.Lock()
-	defer rb.mu.Unlock()
-
-	// Remove expired events
-	cutoff := time.Now().Add(-rb.maxAge)
-	filtered := rb.events[:0]
-	for _, e := range rb.events {
-		eventTime := e.LastTimestamp.Time
-		if eventTime.IsZero() {
-			eventTime = e.EventTime.Time
-		}
-		if eventTime.After(cutoff) {
-			filtered = append(filtered, e)
-		}
-	}
-	rb.events = filtered
-
-	// Add new event
-	rb.events = append(rb.events, event)
-}
-
-// GetForPod returns all events for a specific pod
-func (rb *RingBuffer) GetForPod(podName string, since time.Duration) []corev1.Event {
-	rb.mu.RLock()
-	defer rb.mu.RUnlock()
-
-	cutoff := time.Now().Add(-since)
-	var result []corev1.Event
-
-	for _, e := range rb.events {
-		if e.InvolvedObject.Name != podName {
-			continue
-		}
-		eventTime := e.LastTimestamp.Time
-		if eventTime.IsZero() {
-			eventTime = e.EventTime.Time
-		}
-		if eventTime.After(cutoff) {
-			result = append(result, e)
-		}
-	}
-
-	return result
-}
-
-// EventCollector watches and collects Kubernetes events for pods
+// EventCollector reads and analyses Kubernetes events for pods.
 type EventCollector struct {
-	clientset   *kubernetes.Clientset
-	namespace   string
-	eventBuffer *RingBuffer
-	watcher     watch.Interface
-	stopCh      chan struct{}
-	mu          sync.Mutex
-	watching    bool
-}
-
-// NewEventCollector creates a new event collector
-func NewEventCollector(kubeconfigPath, namespace string) (*EventCollector, error) {
-	config, err := RESTConfig(kubeconfigPath)
-	if err != nil {
-		return nil, fmt.Errorf("failed to build kubeconfig: %w", err)
-	}
-
-	clientset, err := kubernetes.NewForConfig(config)
-	if err != nil {
-		return nil, fmt.Errorf("failed to create clientset: %w", err)
-	}
-
-	return &EventCollector{
-		clientset:   clientset,
-		namespace:   namespace,
-		eventBuffer: NewRingBuffer(5 * time.Minute),
-		stopCh:      make(chan struct{}),
-	}, nil
+	clientset *kubernetes.Clientset
+	namespace string
 }
 
 // NewEventCollectorWithClientset creates an event collector with an existing clientset
 func NewEventCollectorWithClientset(clientset *kubernetes.Clientset, namespace string) *EventCollector {
-	return &EventCollector{
-		clientset:   clientset,
-		namespace:   namespace,
-		eventBuffer: NewRingBuffer(5 * time.Minute),
-		stopCh:      make(chan struct{}),
-	}
-}
-
-// StartWatching begins watching events for pods
-func (e *EventCollector) StartWatching(labelSelector string) error {
-	e.mu.Lock()
-	defer e.mu.Unlock()
-
-	if e.watching {
-		return nil
-	}
-
-	if err := e.loadExistingEvents(); err != nil {
-		return fmt.Errorf("failed to load existing events: %w", err)
-	}
-
-	watcher, err := e.clientset.CoreV1().Events(e.namespace).Watch(context.Background(), metav1.ListOptions{})
-	if err != nil {
-		return fmt.Errorf("failed to start event watcher: %w", err)
-	}
-
-	e.watcher = watcher
-	e.watching = true
-	go e.processEvents()
-
-	return nil
-}
-
-// loadExistingEvents loads recent events
-func (e *EventCollector) loadExistingEvents() error {
-	events, err := e.clientset.CoreV1().Events(e.namespace).List(context.Background(), metav1.ListOptions{})
-	if err != nil {
-		return err
-	}
-
-	for _, event := range events.Items {
-		e.eventBuffer.Add(event)
-	}
-
-	return nil
-}
-
-// processEvents handles incoming events from the watcher
-func (e *EventCollector) processEvents() {
-	for {
-		select {
-		case <-e.stopCh:
-			return
-		case event, ok := <-e.watcher.ResultChan():
-			if !ok {
-				e.mu.Lock()
-				e.watching = false
-				e.mu.Unlock()
-				return
-			}
-
-			if event.Type == watch.Added || event.Type == watch.Modified {
-				if k8sEvent, ok := event.Object.(*corev1.Event); ok {
-					e.eventBuffer.Add(*k8sEvent)
-				}
-			}
-		}
-	}
-}
-
-// Stop stops the event watcher
-func (e *EventCollector) Stop() {
-	e.mu.Lock()
-	defer e.mu.Unlock()
-
-	if !e.watching {
-		return
-	}
-
-	close(e.stopCh)
-	if e.watcher != nil {
-		e.watcher.Stop()
-	}
-	e.watching = false
-}
-
-// GetPodEvents retrieves and analyzes events for a specific pod
-func (e *EventCollector) GetPodEvents(podName string, since time.Duration) (*PodEventSummary, error) {
-	events := e.eventBuffer.GetForPod(podName, since)
-
-	summary := &PodEventSummary{
-		PodName: podName,
-		Events:  make([]EventRecord, 0, len(events)),
-	}
-
-	for _, event := range events {
-		eventTime := event.LastTimestamp.Time
-		if eventTime.IsZero() {
-			eventTime = event.EventTime.Time
-		}
-
-		record := EventRecord{
-			Timestamp: eventTime,
-			Type:      event.Type,
-			Reason:    event.Reason,
-			Message:   event.Message,
-			Count:     event.Count,
-		}
-		summary.Events = append(summary.Events, record)
-
-		if event.Type == "Warning" {
-			summary.HasWarnings = true
-		}
-
-		// Analyze the event
-		e.analyzeEvent(summary, &event)
-	}
-
-	// Calculate image pull duration
-	if summary.ImagePullStart != nil && summary.ImagePullEnd != nil {
-		summary.ImagePullDuration = summary.ImagePullEnd.Sub(*summary.ImagePullStart)
-	}
-
-	return summary, nil
+	return &EventCollector{clientset: clientset, namespace: namespace}
 }
 
 // analyzeEvent extracts meaningful information from all event types
@@ -619,8 +407,8 @@ func parseImageSizeBytes(message string) int64 {
 	return n
 }
 
-// GetPodEventsDirectly fetches events directly from API
-func (e *EventCollector) GetPodEventsDirectly(ctx context.Context, podName string) (*PodEventSummary, error) {
+// GetPodEvents lists the pod's events from the API server and analyses them.
+func (e *EventCollector) GetPodEvents(ctx context.Context, podName string) (*PodEventSummary, error) {
 	events, err := e.clientset.CoreV1().Events(e.namespace).List(ctx, metav1.ListOptions{
 		FieldSelector: fmt.Sprintf("involvedObject.name=%s", podName),
 	})

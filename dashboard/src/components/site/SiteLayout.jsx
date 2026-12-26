@@ -62,7 +62,7 @@ const SiteLayout = ({ children, title, darkHero = false }) => {
         <div className="site-container site-footer-inner">
           <div className="site-footer-brand">
             <Link to="/" className="site-brand"><Logo size={24} /><span>RootLens</span></Link>
-            <p>Root cause analysis for KEDA autoscaling delays. A final-year research project, not tested with production workloads.</p>
+            <p>Root cause analysis for KEDA autoscaling delays. A research project, not tested with production workloads.</p>
           </div>
           <div className="site-footer-cols">
             <div>

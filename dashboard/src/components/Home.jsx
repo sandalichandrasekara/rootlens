@@ -11,15 +11,15 @@ import { REPO_URL } from '../lib/rca';
 
 const CAUSES = [
   {
-    icon: <IconCube />, title: 'Pod cold start', formula: 'Ready − Scheduled',
+    icon: <IconCube />, title: 'Pod cold start', formula: 'Ready - Scheduled',
     text: 'The pod is placed but slow to serve: image pulls, init containers, slow runtimes or failing readiness probes.',
   },
   {
-    icon: <IconClock />, title: 'Scheduling contention', formula: 'Scheduled − Created',
+    icon: <IconClock />, title: 'Scheduling contention', formula: 'Scheduled - Created',
     text: 'The pod exists but no node will take it: insufficient resources, taints, affinity rules or quota.',
   },
   {
-    icon: <IconActivity />, title: 'Metric propagation lag', formula: 'First pod − Queue breach',
+    icon: <IconActivity />, title: 'Metric propagation lag', formula: 'First pod - Queue breach',
     text: 'The queue crossed KEDA’s threshold, but the scale-out decision arrived late: polling and sync intervals.',
   },
 ];

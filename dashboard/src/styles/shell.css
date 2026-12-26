@@ -135,5 +135,5 @@
 }
 .research-notice-list li { display: flex; gap: 10px; padding: 10px 0; font-size: 13.5px; color: var(--text-2); }
 .research-notice-list li + li { border-top: 1px solid var(--border); }
-.research-notice-list svg { width: 18px; height: 18px; color: var(--blue-500); flex: none; margin-top: 1px; }
+.research-notice-list svg { width: 16px; height: 16px; color: var(--blue-500); fill: currentColor; stroke-linejoin: round; flex: none; margin-top: 2px; }
 .research-notice-list strong { color: var(--text); }

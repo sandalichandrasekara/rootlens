@@ -1,6 +1,6 @@
 import React, { createContext, useCallback, useContext, useState } from 'react';
 import { Sheet } from './ui';
-import { IconFlask, IconCheck } from './ui/icons';
+import { IconFlask, IconStar } from './ui/icons';
 
 export const NOTICE_KEY = 'rootlens-research-notice-ack';
 
@@ -29,16 +29,15 @@ export const ResearchNoticeProvider = ({ children }) => {
       <Sheet open={visible} onClose={acknowledge} labelledBy="research-notice-title">
         <div className="research-notice">
           <div className="research-notice-icon"><IconFlask /></div>
-          <span className="research-notice-eyebrow">Research prototype</span>
           <h2 id="research-notice-title">Built for research, not production</h2>
           <p className="research-notice-lead">
-            RootLens was developed as a final-year research project on diagnosing KEDA autoscaling delays.
+            RootLens was developed as a research project on diagnosing KEDA autoscaling delays.
             It has not been tested with production workloads.
           </p>
           <ul className="research-notice-list">
-            <li><IconCheck /><span>Models were trained on fault-injection runs from a single-node Minikube cluster.</span></li>
-            <li><IconCheck /><span>Without a connected cluster, the dashboard runs in demo mode and every result is labelled <strong>simulated</strong>.</span></li>
-            <li><IconCheck /><span>Treat diagnoses as decision support, not as ground truth for production changes.</span></li>
+            <li><IconStar /><span>Models were trained on fault-injection runs from a single-node Minikube cluster.</span></li>
+            <li><IconStar /><span>Without a connected cluster, the dashboard runs in demo mode and every result is labelled <strong>simulated</strong>.</span></li>
+            <li><IconStar /><span>Treat diagnoses as decision support, not as ground truth for production changes.</span></li>
           </ul>
           <button type="button" className="btn btn-primary btn-lg btn-block" onClick={acknowledge} autoFocus>
             I understand

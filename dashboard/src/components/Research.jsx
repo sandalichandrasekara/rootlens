@@ -11,7 +11,7 @@ const Research = () => (
         <span className="eyebrow">Research</span>
         <h1>Diagnosing KEDA autoscaling delays</h1>
         <p>
-          RootLens is a final-year research project. This page summarises the question, the method, what the results
+          RootLens is a research project. This page summarises the question, the method, what the results
           show, and where they stop.
         </p>
       </div>
@@ -39,9 +39,9 @@ const Research = () => (
           <table className="table">
             <thead><tr><th>Delay</th><th>Interval</th><th>Threshold</th></tr></thead>
             <tbody>
-              <tr><td>Pod cold start</td><td>Ready − Scheduled</td><td>2 s</td></tr>
-              <tr><td>Scheduling contention</td><td>Scheduled − Created</td><td>1 s</td></tr>
-              <tr><td>Metric propagation lag</td><td>First pod created − Queue breach</td><td>5 s</td></tr>
+              <tr><td>Pod cold start</td><td>Ready - Scheduled</td><td>2 s</td></tr>
+              <tr><td>Scheduling contention</td><td>Scheduled - Created</td><td>1 s</td></tr>
+              <tr><td>Metric propagation lag</td><td>First pod created - Queue breach</td><td>5 s</td></tr>
             </tbody>
           </table>
         </div>

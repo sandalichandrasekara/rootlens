@@ -153,7 +153,7 @@ describe('Research notice', () => {
 
   it('appears on first visit and stays dismissed for the session', async () => {
     const { unmount } = app();
-    const dialog = screen.getByRole('dialog', { name: 'Built for research, not production' });
+    const dialog = screen.getByRole('dialog', { name: 'Before you continue' });
     expect(within(dialog).getByText(/not been tested with production workloads/)).toBeInTheDocument();
     fireEvent.click(within(dialog).getByRole('button', { name: 'I understand' }));
     expect(sessionStorage.getItem(NOTICE_KEY)).toBe('1');

@@ -28,8 +28,7 @@ export const ResearchNoticeProvider = ({ children }) => {
       {children}
       <Sheet open={visible} onClose={acknowledge} labelledBy="research-notice-title">
         <div className="research-notice">
-          <div className="research-notice-icon"><IconFlask /></div>
-          <h2 id="research-notice-title">Built for research, not production</h2>
+          <h2 id="research-notice-title">Before you continue</h2>
           <p className="research-notice-lead">
             RootLens was developed as a research project on diagnosing KEDA autoscaling delays.
             It has not been tested with production workloads.

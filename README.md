@@ -41,11 +41,13 @@ Instead of correlating pod events, KEDA logs, and queue metrics by hand, you get
 
 | Category | Trigger Condition | Example Sub-causes |
 |----------|-------------------|--------------------|
-| **Pod Cold Start** | `ReadyTime − ContainerStart > threshold` | Large image pull, slow registry, init container overhead, readiness probe failures |
-| **Scheduling Delay** | `ContainerStart − ScheduledTime > threshold` | CPU/memory contention, taint mismatch, node affinity rules, resource quota limits |
+| **Pod Cold Start** | `ReadyTime − ScheduledTime > threshold` | Large image pull, slow registry, init container overhead, readiness probe failures |
+| **Scheduling Delay** | `ScheduledTime − CreationTime > threshold` | CPU/memory contention, taint mismatch, node affinity rules, resource quota limits |
 | **Metric Propagation Lag** | `Now − KEDA.LastEvent > threshold` | KEDA polling interval, queue depth spike, scaler misconfiguration |
 
 The rule engine identifies which category applies. The ML explainer (a category-specific RandomForest model trained on real K8s fault-injection data) then classifies the specific sub-cause within that category.
+
+See [docs/ACCURACY_AUDIT.md](docs/ACCURACY_AUDIT.md) for how accurate the explainers are, what the numbers mean, and their known limitations. To reproduce the figures, run `python evaluate_models.py` in `ml-integration/`.
 
 ---
 

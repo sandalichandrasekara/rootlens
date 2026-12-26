@@ -112,6 +112,22 @@ def image_metrics_from_events(events: List[Dict]) -> Dict[str, float]:
     }
 
 
+def label_inconsistency(sample: Dict) -> str:
+    """
+    Return why a sample's label contradicts what the cluster recorded, or ""
+    if it is consistent. Such samples are excluded from training: the
+    experiment script ran, but the fault it was meant to inject did not occur.
+    """
+    if sample.get("sub_cause") == "image_pull_latency":
+        messages = [(e.get("message") or "").lower()
+                    for e in sample.get("events") or [] if e.get("reason") == "Pulled"]
+        pulled = any("successfully pulled" in m for m in messages)
+        already_present = any("already present" in m for m in messages)
+        if already_present and not pulled:
+            return "image was already present on the node, so no pull happened"
+    return ""
+
+
 def extract_features(sample: Dict) -> np.ndarray:
     """
     Extract 15 features from a raw sample.
@@ -224,6 +240,11 @@ def load_raw_data() -> Tuple[List[np.ndarray], List[str]]:
 
                 if sub_cause not in SUB_CAUSES:
                     logger.warning(f"  Unknown sub_cause: {sub_cause}, skipping")
+                    continue
+
+                reason = label_inconsistency(sample)
+                if reason:
+                    logger.warning(f"  Excluding {sample.get('pod_name')}: {reason}")
                     continue
 
                 try:

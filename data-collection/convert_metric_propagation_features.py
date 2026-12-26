@@ -194,7 +194,7 @@ def create_train_val_test_split(
     except ValueError:
         logger.warning("Using non-stratified split due to small class sizes")
         n = len(features)
-        indices = np.random.permutation(n)
+        indices = np.random.default_rng(42).permutation(n)
         train_end = int(train_ratio * n)
         val_end = int((train_ratio + val_ratio) * n)
 
@@ -273,7 +273,7 @@ def main():
             }
             for name in splits
         },
-        "source_dir": str(RAW_DATA_DIR),
+        "source_dir": str(RAW_DATA_DIR.relative_to(Path(__file__).parent)),
         "created_at": str(np.datetime64('now')),
     }
 

@@ -6,10 +6,10 @@ Reads JSON files from raw_data/cold_start_subcauses/ and converts them
 to the 15-feature format expected by the cold start explainer model.
 
 Output:
-- features/cold_start_train.npz
-- features/cold_start_val.npz
-- features/cold_start_test.npz
-- features/cold_start_metadata.json
+- ml-integration/data/cold_start/cold_start_train.npz
+- ml-integration/data/cold_start/cold_start_val.npz
+- ml-integration/data/cold_start/cold_start_test.npz
+- ml-integration/data/cold_start/cold_start_metadata.json
 
 Usage:
     python3 convert_cold_start_features.py
@@ -29,7 +29,8 @@ logger = logging.getLogger(__name__)
 
 # Paths
 RAW_DATA_DIR = Path(__file__).parent / "raw_data" / "cold_start_subcauses"
-OUTPUT_DIR = Path(__file__).parent / "features" / "cold_start"
+# Written straight to where the training scripts read them.
+OUTPUT_DIR = Path(__file__).resolve().parent.parent / "ml-integration" / "data" / "cold_start"
 OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
 
 # Features

@@ -6,10 +6,10 @@ Reads JSON files from raw_data/scheduling_subcauses/ and converts them
 to the 11-feature format expected by the scheduling explainer model.
 
 Output:
-- features/scheduling_train.npz
-- features/scheduling_val.npz
-- features/scheduling_test.npz
-- features/scheduling_metadata.json
+- ml-integration/data/scheduling/scheduling_train.npz
+- ml-integration/data/scheduling/scheduling_val.npz
+- ml-integration/data/scheduling/scheduling_test.npz
+- ml-integration/data/scheduling/scheduling_metadata.json
 
 Usage:
     python3 convert_scheduling_features.py
@@ -27,7 +27,8 @@ logger = logging.getLogger(__name__)
 
 # Paths
 RAW_DATA_DIR = Path(__file__).parent / "raw_data" / "scheduling_subcauses"
-OUTPUT_DIR = Path(__file__).parent / "features" / "scheduling"
+# Written straight to where the training scripts read them.
+OUTPUT_DIR = Path(__file__).resolve().parent.parent / "ml-integration" / "data" / "scheduling"
 OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
 
 FEATURE_NAMES = [
@@ -289,11 +290,7 @@ def main():
     logger.info(f"Total samples: {len(X)}")
     logger.info(f"Train: {len(splits['train'][0])}, Val: {len(splits['val'][0])}, Test: {len(splits['test'][0])}")
 
-    logger.info("\nNext steps:")
-    logger.info("1. Copy features to ml-integration:")
-    logger.info(f"   cp {OUTPUT_DIR}/* ../ml-integration/data/scheduling/")
-    logger.info("2. Retrain scheduling explainer:")
-    logger.info("   cd ../ml-integration && python3 train_scheduling_explainer.py --use-real-data")
+    logger.info("\nNext step: cd ../ml-integration && python3 train_scheduling_explainer.py")
 
 
 if __name__ == "__main__":

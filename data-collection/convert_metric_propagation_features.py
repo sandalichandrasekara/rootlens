@@ -6,10 +6,10 @@ Reads JSON files from raw_data/metric_propagation_subcauses/ and converts them
 to the 10-feature format expected by the metric propagation explainer model.
 
 Output:
-- features/metric_propagation_train.npz
-- features/metric_propagation_val.npz
-- features/metric_propagation_test.npz
-- features/metric_propagation_metadata.json
+- ml-integration/data/metric_propagation/metric_propagation_train.npz
+- ml-integration/data/metric_propagation/metric_propagation_val.npz
+- ml-integration/data/metric_propagation/metric_propagation_test.npz
+- ml-integration/data/metric_propagation/metric_propagation_metadata.json
 
 Usage:
     python3 convert_metric_propagation_features.py
@@ -27,7 +27,8 @@ logger = logging.getLogger(__name__)
 
 # Paths
 RAW_DATA_DIR = Path(__file__).parent / "raw_data" / "metric_propagation_subcauses"
-OUTPUT_DIR = Path(__file__).parent / "features" / "metric_propagation"
+# Written straight to where the training scripts read them.
+OUTPUT_DIR = Path(__file__).resolve().parent.parent / "ml-integration" / "data" / "metric_propagation"
 OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
 
 # Features

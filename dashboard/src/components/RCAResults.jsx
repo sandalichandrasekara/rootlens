@@ -6,7 +6,7 @@ import { Widget, Badge, Notice, Meter, EmptyState, Sheet, Spinner } from './ui';
 import { IconPlay, IconTrash, IconSearch, IconChevronDown, IconArrowRight, IconCheck, IconInfo } from './ui/icons';
 import {
   DELAYS, DATA_SOURCES, rootCauseLabel, subCauseLabel, explainerStatus, isDetermined, mlContributed,
-  pct, seconds, humanize, timeOf, dateTimeOf, AUDIT_URL,
+  pct, seconds, humanize, timeOf, dateTimeOf,
 } from '../lib/rca';
 import '../styles/pages.css';
 
@@ -101,8 +101,7 @@ const SubCause = ({ result }) => {
       {quality?.note && (
         <Notice tone={quality.loocv_accuracy >= 0.85 && !/Experimental|not show/i.test(quality.note) ? 'info' : 'warn'}
           title={quality.loocv_accuracy !== undefined ? `Model cross-validated accuracy ${pct(quality.loocv_accuracy)}` : 'About this model'}>
-          {quality.note}{' '}
-          <a href={AUDIT_URL} target="_blank" rel="noopener noreferrer">Accuracy audit</a>
+          {quality.note}
         </Notice>
       )}
 

@@ -73,4 +73,3 @@ export const timeOf = (iso) => (iso ? new Date(iso).toLocaleTimeString([], { hou
 export const dateTimeOf = (iso) => (iso ? new Date(iso).toLocaleString([], { dateStyle: 'medium', timeStyle: 'medium' }) : '—');
 
 export const REPO_URL = 'https://github.com/sandalichandrasekara/rootlens';
-export const AUDIT_URL = `${REPO_URL}/blob/main/docs/ACCURACY_AUDIT.md`;

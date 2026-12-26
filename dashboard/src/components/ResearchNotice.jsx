@@ -1,7 +1,6 @@
 import React, { createContext, useCallback, useContext, useState } from 'react';
 import { Sheet } from './ui';
 import { IconFlask, IconCheck } from './ui/icons';
-import { AUDIT_URL } from '../lib/rca';
 
 export const NOTICE_KEY = 'rootlens-research-notice-ack';
 
@@ -44,9 +43,6 @@ export const ResearchNoticeProvider = ({ children }) => {
           <button type="button" className="btn btn-primary btn-lg btn-block" onClick={acknowledge} autoFocus>
             I understand
           </button>
-          <a className="research-notice-link" href={AUDIT_URL} target="_blank" rel="noopener noreferrer">
-            Read the accuracy audit
-          </a>
         </div>
       </Sheet>
     </NoticeContext.Provider>

@@ -4,10 +4,10 @@ import SiteLayout from './site/SiteLayout';
 import Logo from './ui/Logo';
 import { Badge, Meter } from './ui';
 import {
-  IconFlask, IconArrowRight, IconGithub, IconCube, IconClock, IconActivity, IconQueue, IconSearch,
+  IconArrowRight, IconGithub, IconCube, IconClock, IconActivity, IconQueue, IconSearch,
   IconBrain, IconOverview, IconBolt, IconLayers,
 } from './ui/icons';
-import { REPO_URL, AUDIT_URL } from '../lib/rca';
+import { REPO_URL } from '../lib/rca';
 
 const CAUSES = [
   {
@@ -85,7 +85,6 @@ const Home = () => (
     <section className="hero">
       <div className="site-container">
         <div className="hero-inner reveal">
-          <span className="hero-chip"><IconFlask />Research prototype · KEDA autoscaling</span>
           <h1>Find out <em>why</em> your pods scaled slowly</h1>
           <p className="hero-lead">
             RootLens measures every step between a queue spike and a ready pod, names the delay that dominated,
@@ -113,7 +112,7 @@ const Home = () => (
               <div className="feature-icon">{c.icon}</div>
               <h3>{c.title}</h3>
               <p>{c.text}</p>
-              <code>{c.formula}</code>
+              <span className="feature-formula">{c.formula}</span>
             </div>
           ))}
         </div>
@@ -166,7 +165,7 @@ const Home = () => (
           </div>
         </div>
         <p className="caption" style={{ marginTop: 14 }}>
-          Full method and limitations: <Link to="/research">Research</Link> · <a href={AUDIT_URL} target="_blank" rel="noopener noreferrer">Accuracy audit</a>
+          Full method and limitations: <Link to="/research">Research</Link>
         </p>
       </div>
     </section>

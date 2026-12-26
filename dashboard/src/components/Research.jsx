@@ -2,7 +2,7 @@ import React from 'react';
 import { Link } from 'react-router-dom';
 import SiteLayout from './site/SiteLayout';
 import { Notice } from './ui';
-import { REPO_URL, AUDIT_URL } from '../lib/rca';
+import { REPO_URL } from '../lib/rca';
 
 const Research = () => (
   <SiteLayout title="Research">
@@ -39,9 +39,9 @@ const Research = () => (
           <table className="table">
             <thead><tr><th>Delay</th><th>Interval</th><th>Threshold</th></tr></thead>
             <tbody>
-              <tr><td>Pod cold start</td><td><code>Ready − Scheduled</code></td><td>2 s</td></tr>
-              <tr><td>Scheduling contention</td><td><code>Scheduled − Created</code></td><td>1 s</td></tr>
-              <tr><td>Metric propagation lag</td><td><code>First pod created − Queue breach</code></td><td>5 s</td></tr>
+              <tr><td>Pod cold start</td><td>Ready − Scheduled</td><td>2 s</td></tr>
+              <tr><td>Scheduling contention</td><td>Scheduled − Created</td><td>1 s</td></tr>
+              <tr><td>Metric propagation lag</td><td>First pod created − Queue breach</td><td>5 s</td></tr>
             </tbody>
           </table>
         </div>
@@ -60,7 +60,7 @@ const Research = () => (
 
         <h3>Combining the two</h3>
         <p>
-          The final confidence is <code>0.6 × rule confidence + 0.4 × ML confidence</code>. Below 50% ML confidence the
+          The final confidence is <strong>0.6 × rule confidence + 0.4 × ML confidence</strong>. Below 50% ML confidence the
           sub-cause is reported as undetermined and no targeted recommendation is made. If the ML service is unavailable,
           the rule-based result is returned on its own.
         </p>
@@ -106,9 +106,8 @@ const Research = () => (
 
         <h2>Sources</h2>
         <p>
-          The full audit, including every figure above and how to reproduce it, is in{' '}
-          <a href={AUDIT_URL} target="_blank" rel="noopener noreferrer">docs/ACCURACY_AUDIT.md</a>. Code, data and
-          training scripts are on <a href={REPO_URL} target="_blank" rel="noopener noreferrer">GitHub</a>.
+          Code, data, training scripts and the evaluation script that reproduces every figure above
+          (<code>ml-integration/evaluate_models.py</code>) are on <a href={REPO_URL} target="_blank" rel="noopener noreferrer">GitHub</a>.
           See the <Link to="/docs">documentation</Link> to run it yourself.
         </p>
       </div>

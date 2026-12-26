@@ -100,7 +100,7 @@ cd dashboard && npm ci && npm start`}</code></pre>
               <tbody>
                 <tr><td>Root cause</td><td>The largest of the three measured delays that is above its threshold. <em>No scaling delay detected</em> means none was.</td></tr>
                 <tr><td>Measured delays</td><td>Each delay for the slowest new pod, with its threshold drawn as a dashed line.</td></tr>
-                <tr><td>Final confidence</td><td><code>rule weight × rule confidence + ML weight × ML confidence</code>, shown with its formula. It is a confidence, not an accuracy.</td></tr>
+                <tr><td>Final confidence</td><td>rule weight × rule confidence + ML weight × ML confidence, shown with its formula. It is a confidence, not an accuracy.</td></tr>
                 <tr><td>Sub-cause</td><td>The ML explainer’s most likely class. Below 50% it is shown as undetermined and no targeted recommendation is made.</td></tr>
                 <tr><td>Model accuracy note</td><td>The explainer’s cross-validated accuracy and its main caveat, returned by the ML service.</td></tr>
               </tbody>

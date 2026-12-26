@@ -1,41 +1,43 @@
-.PHONY: build test run clean deps setup-cluster fmt lint
+.PHONY: build run test test-go test-ml test-dashboard test-integration fmt lint clean deps
 
+ML_PYTHON ?= python3
+
+## build: compile the API server and the CLI into bin/
 build:
-	@echo "Building RootLens..."
 	@mkdir -p bin
-	@go build -o bin/rootlens cmd/rootlens/main.go
-	@echo "✓ Build complete: bin/rootlens"
+	go build -o bin/rootlens-server ./cmd/server
+	go build -o bin/rootlens ./cmd/rootlens
 
-test:
-	@echo "Running tests..."
-	@go test ./... -v
-
+## run: start the API server (demo mode when no cluster or RabbitMQ is reachable)
 run:
-	@echo "Running RootLens..."
-	@go run cmd/rootlens/main.go
+	go run ./cmd/server
 
-clean:
-	@echo "Cleaning build artifacts..."
-	@rm -rf bin/
-	@echo "✓ Clean complete"
+## test: Go, Python and dashboard tests
+test: test-go test-ml test-dashboard
 
-deps:
-	@echo "Installing dependencies..."
-	@go mod download
-	@go mod tidy
-	@echo "✓ Dependencies installed"
+test-go:
+	go vet ./...
+	go test -race -count=1 ./...
 
-setup-cluster:
-	@echo "Setting up Kubernetes cluster..."
-	@bash scripts/setup-cluster.sh
+test-ml:
+	cd ml-integration && $(ML_PYTHON) -m pytest -q tests
+
+test-dashboard:
+	cd dashboard && CI=true npm test -- --watchAll=false
+
+## test-integration: Go engine against a running ML service on :5000
+test-integration:
+	go test -count=1 -run Integration -v ./pkg/rca
 
 fmt:
-	@echo "Formatting code..."
-	@go fmt ./...
-	@echo "✓ Code formatted"
+	gofmt -w pkg cmd
 
 lint:
-	@echo "Running linter..."
-	@golangci-lint run || echo "Install golangci-lint for linting"
+	@command -v golangci-lint >/dev/null || { echo "install golangci-lint"; exit 1; }
+	golangci-lint run ./...
 
-.DEFAULT_GOAL := build
+clean:
+	rm -rf bin/
+
+deps:
+	go mod download

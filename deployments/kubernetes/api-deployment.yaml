@@ -1,5 +1,46 @@
 # LOCAL DEV ONLY — uses locally built images (minikube).
-# For production, use the operator: operator/config/samples/rca_v1alpha1_rootlens_ghcr.yaml
+#
+# The API reads cluster state with its in-cluster service account, so it needs
+# the read-only Role below. Without it every collector call is refused.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: rootlens-api
+  namespace: default
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: rootlens-api-reader
+  namespace: default
+rules:
+- apiGroups: [""]
+  resources: ["pods", "events"]
+  verbs: ["get", "list", "watch"]
+- apiGroups: ["apps"]
+  resources: ["deployments"]
+  verbs: ["get"]
+- apiGroups: ["autoscaling"]
+  resources: ["horizontalpodautoscalers"]
+  verbs: ["get"]
+- apiGroups: ["keda.sh"]
+  resources: ["scaledobjects"]
+  verbs: ["get"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: rootlens-api-reader
+  namespace: default
+subjects:
+- kind: ServiceAccount
+  name: rootlens-api
+  namespace: default
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: rootlens-api-reader
+---
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -19,6 +60,7 @@ spec:
         app: rootlens-api
         component: rootlens
     spec:
+      serviceAccountName: rootlens-api
       containers:
       - name: api
         image: rootlens-api:latest
@@ -42,15 +84,16 @@ spec:
           limits:
             memory: "256Mi"
             cpu: "300m"
+        # /healthz does not call dependencies; /api/health does (and can take seconds).
         livenessProbe:
           httpGet:
-            path: /api/health
+            path: /healthz
             port: 8080
           initialDelaySeconds: 5
           periodSeconds: 30
         readinessProbe:
           httpGet:
-            path: /api/health
+            path: /healthz
             port: 8080
           initialDelaySeconds: 3
           periodSeconds: 10

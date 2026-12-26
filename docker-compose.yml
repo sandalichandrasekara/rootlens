@@ -51,6 +51,12 @@ services:
       RABBITMQ_PASSWORD: ${RABBITMQ_PASSWORD:?RABBITMQ_PASSWORD must be set}
       RABBITMQ_QUEUE: ${RABBITMQ_QUEUE:-rootlens-tasks}
       ML_SERVICE_URL: http://ml-service:5000
+      ALLOWED_ORIGIN: ${ALLOWED_ORIGIN:-http://localhost:3000}
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://localhost:8080/healthz"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
     depends_on:
       rabbitmq:
         condition: service_healthy
@@ -69,7 +75,8 @@ services:
     ports:
       - "3000:3000"
     depends_on:
-      - api
+      api:
+        condition: service_healthy
     networks:
       - rootlens-network
 
@@ -91,7 +98,7 @@ services:
       - rootlens-network
 
   prometheus:
-    image: prom/prometheus:latest
+    image: prom/prometheus:v2.53.0
     container_name: rootlens-prometheus
     ports:
       - "9090:9090"
@@ -103,7 +110,7 @@ services:
       - rootlens-network
 
   grafana:
-    image: grafana/grafana:latest
+    image: grafana/grafana:11.1.0
     container_name: rootlens-grafana
     ports:
       - "3001:3000"

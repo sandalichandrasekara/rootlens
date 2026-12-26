@@ -1,5 +1,4 @@
 # LOCAL DEV ONLY — uses locally built images (minikube).
-# For production, use the operator: operator/config/samples/rca_v1alpha1_rootlens_ghcr.yaml
 apiVersion: apps/v1
 kind: Deployment
 metadata:

@@ -10,6 +10,7 @@
 *.test
 *.out
 /bin/
+/server
 /vendor/
 go.work
 go.work.sum
@@ -80,4 +81,5 @@ docker-compose.override.yml
 .claude
 .env
 .env.*
+!.env.example
 gcp-key.json

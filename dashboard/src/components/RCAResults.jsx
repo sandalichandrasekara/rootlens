@@ -24,12 +24,31 @@ const subCauseConfig = {
   'node_affinity_mismatch': { label: 'Node Affinity Mismatch', color: '#8b5cf6' },
   'pdb_violation': { label: 'PDB Violation', color: '#6366f1' },
   'insufficient_resources': { label: 'Insufficient Resources', color: '#ec4899' },
-  // Metric Propagation
-  'keda_polling_lag': { label: 'KEDA Polling Lag', color: '#f59e0b' },
-  'metric_backend_slow': { label: 'Metric Backend Slow', color: '#8b5cf6' },
-  'queue_depth_spike': { label: 'Queue Depth Spike', color: '#6366f1' },
-  'scaler_misconfiguration': { label: 'Scaler Misconfiguration', color: '#10b981' }
+  // Metric Propagation (must match the model's classes in ml-integration)
+  'keda_polling_delay': { label: 'KEDA Polling Delay', color: '#f59e0b' },
+  'metrics_server_lag': { label: 'Metrics Server Lag', color: '#8b5cf6' },
+  'hpa_sync_delay': { label: 'HPA Sync Delay', color: '#6366f1' },
+  'prometheus_scrape_gap': { label: 'Prometheus Scrape Gap', color: '#10b981' }
 };
+
+const dataSourceConfig = {
+  simulated: {
+    label: 'Simulated data',
+    detail: 'No cluster is connected, so this analysis ran on a simulated scale-up. It demonstrates the pipeline, not your cluster.'
+  },
+  synthetic: {
+    label: 'Synthetic test',
+    detail: 'This analysis ran on delays supplied to the test endpoint.'
+  }
+};
+
+const delayRows = [
+  { key: 'cold_start', label: 'Cold start', hint: 'scheduled → ready' },
+  { key: 'scheduling', label: 'Scheduling', hint: 'created → scheduled' },
+  { key: 'metric_lag', label: 'Metric propagation', hint: 'queue breach → pod created' }
+];
+
+const pct = (v) => `${((v || 0) * 100).toFixed(1)}%`;
 
 const RCAResults = () => {
   const [latestResult, setLatestResult] = useState(null);
@@ -37,6 +56,7 @@ const RCAResults = () => {
   const [stats, setStats] = useState(null);
   const [running, setRunning] = useState(false);
   const [rcaError, setRcaError] = useState(null);
+  const [loadError, setLoadError] = useState(null);
   const [showSubCauseDetails, setShowSubCauseDetails] = useState(false);
 
   const fetchData = async () => {
@@ -48,11 +68,10 @@ const RCAResults = () => {
 
       setHistory(historyRes.data);
       setStats(statsRes.data);
-
-      if (historyRes.data.length > 0) {
-        setLatestResult(historyRes.data[historyRes.data.length - 1]);
-      }
-    } catch {
+      setLatestResult(historyRes.data.length > 0 ? historyRes.data[historyRes.data.length - 1] : null);
+      setLoadError(null);
+    } catch (error) {
+      setLoadError(`Could not load analysis history: ${error.message}`);
     }
   };
 
@@ -73,8 +92,10 @@ const RCAResults = () => {
       const response = await runRCA();
       setLatestResult(response.data);
       await fetchData();
-    } catch {
-      setRcaError('Analysis failed — ensure the API server is reachable and a workload is running.');
+    } catch (error) {
+      setRcaError(error.status
+        ? error.message
+        : 'Analysis failed: the API server is not reachable.');
     } finally {
       setRunning(false);
     }
@@ -86,7 +107,8 @@ const RCAResults = () => {
       setHistory([]);
       setLatestResult(null);
       setStats(null);
-    } catch {
+    } catch (error) {
+      setRcaError(`Could not clear history: ${error.message}`);
     }
   };
 
@@ -96,23 +118,20 @@ const RCAResults = () => {
 
   const getExplainerStatusBadge = (status) => {
     const statusConfig = {
-      'agreement': { status: 'success', label: 'Methods Agree' },
-      'disagreement': { status: 'warning', label: 'Methods Disagree' },
-      'ml_uncertain': { status: 'info', label: 'ML Uncertain' },
       'ml_unavailable': { status: 'warning', label: 'ML Unavailable' },
       'ml_disabled': { status: 'info', label: 'ML Disabled' },
       'no_scaling_detected': { status: 'info', label: 'No Scaling Detected' },
       'explainer_success': { status: 'success', label: 'Explainer Active' },
-      'explainer_fallback': { status: 'warning', label: 'Explainer Fallback' }
+      'explainer_fallback': { status: 'warning', label: 'Low ML Confidence' }
     };
     return statusConfig[status] || { status: 'info', label: status || 'Unknown' };
   };
 
-  const showSubCauseConfidence = (result) => {
-    return result?.sub_cause &&
-      result?.sub_cause !== 'undetermined' &&
-      result?.sub_cause_confidence > 0;
-  };
+  // ML contributed to the final score whenever it returned a confidence,
+  // including below the 50% "undetermined" cut-off.
+  const mlContributed = (result) => (result?.ml_confidence || 0) > 0;
+  const isDetermined = (result) => result?.sub_cause && result.sub_cause !== 'undetermined' &&
+    result.sub_cause !== 'ml_unavailable';
 
   const getSubCauseInfo = (subCause) => {
     return subCauseConfig[subCause] || { label: subCause?.replace(/_/g, ' ') || 'Unknown', color: '#767a81' };
@@ -148,10 +167,14 @@ const RCAResults = () => {
     time: result.detected_at ? new Date(result.detected_at).toLocaleTimeString() : 'N/A',
     rootCause: result.root_cause ? (getRootCauseInfo(result.root_cause)?.label || 'Unknown') : 'N/A',
     subCause: result.sub_cause ? getSubCauseInfo(result.sub_cause).label : '-',
-    confidence: result.final_confidence ? `${(result.final_confidence * 100).toFixed(1)}%` :
-                (result.rule_based_confidence ? `${(result.rule_based_confidence * 100).toFixed(1)}%` : 'N/A'),
-    status: getExplainerStatusBadge(result.method_agreement)?.label || 'N/A'
+    confidence: result.final_confidence ? pct(result.final_confidence) : 'N/A',
+    status: (dataSourceConfig[result.data_source] ? `${dataSourceConfig[result.data_source].label} · ` : '') +
+      (getExplainerStatusBadge(result.method_agreement)?.label || 'N/A')
   }));
+
+  const ruleWeight = latestResult?.rule_weight ?? 0.6;
+  const mlWeight = latestResult?.ml_weight ?? 0.4;
+  const sourceInfo = dataSourceConfig[latestResult?.data_source];
 
   return (
     <div className="rca-results-page">
@@ -192,7 +215,13 @@ const RCAResults = () => {
         </div>
       )}
 
-      {!latestResult && !rcaError && (
+      {loadError && (
+        <div className="rca-inline-error">
+          <span>{loadError}</span>
+        </div>
+      )}
+
+      {!latestResult && !rcaError && !loadError && (
         <div className="rca-empty-state">
           <div className="empty-state-icon">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5">
@@ -210,6 +239,14 @@ const RCAResults = () => {
 
       {latestResult && (
         <Card className="rca-result-card highlight" title="Latest Analysis Result">
+          {sourceInfo && (
+            <div className="info-banner data-source-banner">
+              <div className="info-content">
+                <strong>{sourceInfo.label}</strong>
+                <p>{sourceInfo.detail}</p>
+              </div>
+            </div>
+          )}
           <div className="result-grid">
             <div className="result-item">
               <label>Root Cause</label>
@@ -226,12 +263,10 @@ const RCAResults = () => {
                 <div className="confidence-bar">
                   <div
                     className="confidence-fill"
-                    style={{ width: `${(latestResult.final_confidence || latestResult.confidence || 0) * 100}%` }}
+                    style={{ width: pct(latestResult.final_confidence) }}
                   ></div>
                 </div>
-                <span className="confidence-value">
-                  {((latestResult.final_confidence || latestResult.confidence || 0) * 100).toFixed(1)}%
-                </span>
+                <span className="confidence-value">{pct(latestResult.final_confidence)}</span>
               </div>
             </div>
 
@@ -273,42 +308,40 @@ const RCAResults = () => {
               <div className="confidence-row">
                 <div className="confidence-row-label">
                   <span className="method-name">Rule-Based Classifier</span>
-                  <span className="method-weight">× 0.6</span>
+                  <span className="method-weight">× {ruleWeight}</span>
                 </div>
                 <div className="confidence-bar-container">
                   <div className="confidence-bar">
                     <div
                       className="confidence-fill rule-based"
-                      style={{ width: `${(latestResult.rule_based_confidence || 0) * 100}%` }}
+                      style={{ width: pct(latestResult.rule_based_confidence) }}
                     ></div>
                   </div>
-                  <span className="confidence-percent">
-                    {((latestResult.rule_based_confidence || 0) * 100).toFixed(1)}%
-                  </span>
-                  <span className="confidence-contribution">
-                    = {((latestResult.rule_based_confidence || 0) * 0.6 * 100).toFixed(1)}
-                  </span>
+                  <span className="confidence-percent">{pct(latestResult.rule_based_confidence)}</span>
+                  {mlContributed(latestResult) && (
+                    <span className="confidence-contribution">
+                      = {((latestResult.rule_based_confidence || 0) * ruleWeight * 100).toFixed(1)}
+                    </span>
+                  )}
                 </div>
               </div>
 
-              {showSubCauseConfidence(latestResult) ? (
+              {mlContributed(latestResult) ? (
                 <div className="confidence-row">
                   <div className="confidence-row-label">
                     <span className="method-name">ML Explainer</span>
-                    <span className="method-weight">× 0.4</span>
+                    <span className="method-weight">× {mlWeight}</span>
                   </div>
                   <div className="confidence-bar-container">
                     <div className="confidence-bar">
                       <div
                         className="confidence-fill ml-based"
-                        style={{ width: `${(latestResult.sub_cause_confidence || 0) * 100}%` }}
+                        style={{ width: pct(latestResult.ml_confidence) }}
                       ></div>
                     </div>
-                    <span className="confidence-percent ml">
-                      {((latestResult.sub_cause_confidence || 0) * 100).toFixed(1)}%
-                    </span>
+                    <span className="confidence-percent ml">{pct(latestResult.ml_confidence)}</span>
                     <span className="confidence-contribution">
-                      = {((latestResult.sub_cause_confidence || 0) * 0.4 * 100).toFixed(1)}
+                      = {((latestResult.ml_confidence || 0) * mlWeight * 100).toFixed(1)}
                     </span>
                   </div>
                 </div>
@@ -316,11 +349,12 @@ const RCAResults = () => {
                 <div className="confidence-row ml-unavailable">
                   <div className="confidence-row-label">
                     <span className="method-name">ML Explainer</span>
-                    <span className="method-weight">× 0.4</span>
                   </div>
                   <div className="confidence-bar-container">
                     <span className="ml-status-text">
-                      {latestResult.method_agreement === 'ml_disabled' ? 'Disabled' : 'Pending Analysis'}
+                      {latestResult.method_agreement === 'ml_disabled'
+                        ? 'Disabled: final score is the rule-based confidence'
+                        : 'Unavailable: final score is the rule-based confidence'}
                     </span>
                   </div>
                 </div>
@@ -336,49 +370,82 @@ const RCAResults = () => {
                   <div className="confidence-bar">
                     <div
                       className="confidence-fill combined"
-                      style={{ width: `${(latestResult.final_confidence || 0) * 100}%` }}
+                      style={{ width: pct(latestResult.final_confidence) }}
                     ></div>
                   </div>
-                  <span className="confidence-percent combined">
-                    {((latestResult.final_confidence || 0) * 100).toFixed(1)}%
-                  </span>
+                  <span className="confidence-percent combined">{pct(latestResult.final_confidence)}</span>
                 </div>
               </div>
 
               <div className="confidence-formula">
                 <span className="formula-text">
-                  {showSubCauseConfidence(latestResult)
-                    ? `Rule ${((latestResult.rule_based_confidence || 0) * 100).toFixed(0)}% × 0.6 + ML ${((latestResult.sub_cause_confidence || 0) * 100).toFixed(0)}% × 0.4 = ${((latestResult.final_confidence || 0) * 100).toFixed(1)}%`
-                    : 'Hybrid score: rule-based (60%) + ML explainer (40%)'}
+                  {mlContributed(latestResult)
+                    ? `Rule ${pct(latestResult.rule_based_confidence)} × ${ruleWeight} + ML ${pct(latestResult.ml_confidence)} × ${mlWeight} = ${pct(latestResult.final_confidence)}`
+                    : `Final score = rule-based confidence (${pct(latestResult.rule_based_confidence)})`}
                 </span>
               </div>
             </div>
           </div>
           )}
 
-          {latestResult.sub_cause && (
+          {latestResult.delays && latestResult.root_cause !== 'UNKNOWN' && (
+            <div className="section-divider delay-breakdown">
+              <h3>Measured Delays</h3>
+              <div className="confidence-rows">
+                {delayRows.map(({ key, label, hint }) => {
+                  const seconds = latestResult.delays[`${key}_seconds`] || 0;
+                  const threshold = latestResult.delays[`${key}_threshold_seconds`] || 0;
+                  return (
+                    <div key={key} className="confidence-row">
+                      <div className="confidence-row-label">
+                        <span className="method-name">{label}</span>
+                        <span className="method-weight">{hint}</span>
+                      </div>
+                      <div className="confidence-bar-container">
+                        <span className="confidence-percent">{seconds.toFixed(1)}s</span>
+                        <span className="confidence-contribution">
+                          {seconds >= threshold ? 'above' : 'below'} {threshold}s threshold
+                        </span>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
+          {latestResult.sub_cause && latestResult.sub_cause !== 'ml_unavailable' && (
             <div className="section-divider sub-cause-section">
               <div className="sub-cause-header">
                 <div className="sub-cause-badge">
                   <div className="sub-cause-info">
-                    <span className="sub-cause-label">Sub-Cause Identified</span>
-                    <span className="sub-cause-name" style={{ color: getSubCauseInfo(latestResult.sub_cause).color }}>
-                      {getSubCauseInfo(latestResult.sub_cause).label}
+                    <span className="sub-cause-label">
+                      {isDetermined(latestResult) ? 'Sub-Cause Identified' : 'Sub-Cause Undetermined'}
                     </span>
+                    <span className="sub-cause-name" style={{ color: getSubCauseInfo(latestResult.sub_cause).color }}>
+                      {isDetermined(latestResult)
+                        ? getSubCauseInfo(latestResult.sub_cause).label
+                        : 'No sub-cause reached 50% confidence'}
+                    </span>
+                    {latestResult.sub_cause_model_quality?.note && (
+                      <span className="sub-cause-label">
+                        {latestResult.sub_cause_model_quality.loocv_accuracy !== undefined &&
+                          `Model cross-validated accuracy ${pct(latestResult.sub_cause_model_quality.loocv_accuracy)}. `}
+                        {latestResult.sub_cause_model_quality.note}
+                      </span>
+                    )}
                   </div>
                 </div>
-                {latestResult.sub_cause_confidence !== undefined && (
+                {latestResult.sub_cause_confidence > 0 && (
                   <div className="sub-cause-confidence">
                     <span className="confidence-label">Confidence</span>
                     <div className="confidence-bar">
                       <div
                         className="confidence-fill sub-cause"
-                        style={{ width: `${latestResult.sub_cause_confidence * 100}%` }}
+                        style={{ width: pct(latestResult.sub_cause_confidence) }}
                       ></div>
                     </div>
-                    <span className="confidence-value">
-                      {(latestResult.sub_cause_confidence * 100).toFixed(1)}%
-                    </span>
+                    <span className="confidence-value">{pct(latestResult.sub_cause_confidence)}</span>
                   </div>
                 )}
               </div>
@@ -456,7 +523,7 @@ const RCAResults = () => {
               )}
 
               {/* Sub-cause specific recommendations */}
-              {(latestResult.sub_cause_recommendations || []).length > 0 && (
+              {isDetermined(latestResult) && (latestResult.sub_cause_recommendations || []).length > 0 && (
                 <div className="sub-cause-recommendations">
                   <h4>Targeted Recommendations</h4>
                   <ul className="recommendations-list">
@@ -508,8 +575,8 @@ const RCAResults = () => {
 
         <Card className="stat-card">
           <h3>Average Confidence</h3>
-          <div className="stat-number">{((stats?.avg_confidence || 0) * 100).toFixed(1)}%</div>
-          <p className="stat-meta">accuracy score</p>
+          <div className="stat-number">{pct(stats?.avg_confidence)}</div>
+          <p className="stat-meta">mean final confidence (not accuracy)</p>
         </Card>
 
       </div>

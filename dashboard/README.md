@@ -16,18 +16,27 @@ npm start
 
 | Variable | Description |
 |----------|-------------|
-| `REACT_APP_API_URL` | RootLens API base URL (e.g. `http://localhost:8080`) |
+| `REACT_APP_API_URL` | RootLens API base URL without `/api` (e.g. `http://localhost:8080`) |
 
-Set in `.env.local` for development. Baked into the Docker image at build time for production.
+Create React App inlines this at build time. Set it in `.env.local` for development, as a Docker build argument, or in the Vercel project's environment variables.
 
 ## Pages
 
 | Page | Route | Description |
 |------|-------|-------------|
-| Home | `/` | System overview, status indicators |
-| Live Metrics | `/metrics` | Real-time queue depth, consumers, pods — refreshes every 5s |
-| RCA Analysis | `/rca` | Run analysis, view root cause + sub-cause + confidence |
-| Workload Generator | `/workload` | Publish spike or sustained message load |
+| Landing | `/` | Project overview |
+| Dashboard | `/dashboard` | Component health (Kubernetes, RabbitMQ, ML) and latest diagnosis |
+| Live Metrics | `/metrics` | Queue depth, ready vs desired pods, message rate; refreshes every 2s |
+| RCA Results | `/analysis` | Run analysis; root cause, measured delays, sub-cause, confidence breakdown |
+| Workload Generator | `/workload` | Publish a message spike to trigger KEDA scaling |
+
+Results computed without a connected cluster are labelled **Simulated data** (`data_source: "simulated"` in the API response).
+
+## Deploying to Vercel
+
+1. Import the repository and set the project root to `dashboard/`. `vercel.json` sets the build and the SPA rewrite so deep links such as `/analysis` work.
+2. Set `REACT_APP_API_URL` to the public URL of the Go API.
+3. On the API, add the Vercel domain to `ALLOWED_ORIGIN` (comma-separated), or the browser will block requests (CORS).
 
 ## Build
 
@@ -54,8 +63,7 @@ docker run -p 3000:3000 rootlens-dashboard
 ```
 dashboard/
 ├── src/
-│   ├── components/     # Reusable UI components
-│   ├── pages/          # Page-level components (Home, Dashboard, RCA, Workload)
+│   ├── components/     # Pages and reusable UI components
 │   ├── services/       # API client (api.js)
 │   └── App.js          # Router + layout
 ├── public/

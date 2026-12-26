@@ -8,7 +8,7 @@ const Dashboard = () => {
     cluster: 'Checking...',
     monitoring: 'Checking...',
     rcaEngine: 'Checking...',
-    isHealthy: null
+    mode: null
   });
   const [latestRCA, setLatestRCA] = useState(null);
 
@@ -18,17 +18,18 @@ const Dashboard = () => {
         const response = await healthCheck();
         const data = response.data;
         setSystemStatus({
-          cluster: data.status === 'healthy' ? 'Active' : 'Degraded',
+          cluster: data.kubernetes?.connected ? 'Active' : 'Disconnected',
           monitoring: data.rabbitmq?.connected ? 'Running' : 'Disconnected',
-          rcaEngine: data.ml_service?.available ? 'Ready' : 'Unavailable',
-          isHealthy: data.status === 'healthy'
+          rcaEngine: !data.ml_service?.enabled ? 'Rules only'
+            : data.ml_service?.available ? 'Ready' : 'Rules only (ML unavailable)',
+          mode: data.mode
         });
       } catch (error) {
         setSystemStatus({
-          cluster: 'Offline',
+          cluster: 'API unreachable',
           monitoring: 'Unknown',
           rcaEngine: 'Unknown',
-          isHealthy: false
+          mode: null
         });
       }
     };
@@ -47,6 +48,7 @@ const Dashboard = () => {
           setLatestRCA(history[history.length - 1]);
         }
       } catch {
+        // The System Overview section already reports an unreachable API.
       }
     };
     fetchLatestRCA();
@@ -119,7 +121,8 @@ const Dashboard = () => {
               <div className="latest-rca-confidence">
                 <span className="latest-rca-label">Confidence</span>
                 <span className="latest-rca-value">
-                  {((latestRCA.final_confidence || latestRCA.confidence || 0) * 100).toFixed(1)}%
+                  {((latestRCA.final_confidence || 0) * 100).toFixed(1)}%
+                  {latestRCA.data_source === 'simulated' && ' (simulated)'}
                 </span>
               </div>
               {latestRCA.detected_at && (
@@ -138,11 +141,17 @@ const Dashboard = () => {
 
       <section className="system-overview-section">
         <h2>System Overview</h2>
+        {systemStatus.mode === 'demo' && (
+          <p className="welcome-description">
+            Demo mode: no Kubernetes cluster or RabbitMQ is connected, so workloads and analyses use
+            simulated data. Results are labelled as simulated.
+          </p>
+        )}
         <div className="status-grid">
           <div className="status-card">
             <div className={`status-indicator ${systemStatus.cluster === 'Active' ? 'active' : systemStatus.cluster === 'Checking...' ? 'pending' : 'inactive'}`}></div>
             <div className="status-info">
-              <span className="status-label">Cluster Status</span>
+              <span className="status-label">Kubernetes</span>
               <span className="status-value">{systemStatus.cluster}</span>
             </div>
           </div>
@@ -150,13 +159,13 @@ const Dashboard = () => {
           <div className="status-card">
             <div className={`status-indicator ${systemStatus.monitoring === 'Running' ? 'active' : systemStatus.monitoring === 'Checking...' ? 'pending' : 'inactive'}`}></div>
             <div className="status-info">
-              <span className="status-label">Monitoring Status</span>
+              <span className="status-label">RabbitMQ</span>
               <span className="status-value">{systemStatus.monitoring}</span>
             </div>
           </div>
 
           <div className="status-card">
-            <div className={`status-indicator ${systemStatus.rcaEngine === 'Ready' ? 'active' : systemStatus.rcaEngine === 'Checking...' ? 'pending' : 'inactive'}`}></div>
+            <div className={`status-indicator ${systemStatus.rcaEngine === 'Ready' ? 'active' : systemStatus.rcaEngine === 'Checking...' ? 'pending' : systemStatus.rcaEngine.startsWith('Rules') ? 'pending' : 'inactive'}`}></div>
             <div className="status-info">
               <span className="status-label">RCA Engine</span>
               <span className="status-value">{systemStatus.rcaEngine}</span>

@@ -4,11 +4,14 @@ import { Card, ChartContainer } from './index';
 import { getMetrics } from '../services/api';
 import '../styles/pages/LiveMetrics.css';
 
+const POLL_MS = 2000;
+const HISTORY_POINTS = 30;
+
 const LiveMetrics = () => {
   const [metrics, setMetrics] = useState(null);
   const [history, setHistory] = useState([]);
   const [loading, setLoading] = useState(true);
-  const [timeRange, setTimeRange] = useState('1h');
+  const [fetchError, setFetchError] = useState(null);
 
   useEffect(() => {
     const fetchMetrics = async () => {
@@ -18,40 +21,35 @@ const LiveMetrics = () => {
 
         setMetrics(data);
         setLoading(false);
+        setFetchError(null);
 
         setHistory(prev => {
           const newHistory = [...prev, {
             time: new Date(data.timestamp).toLocaleTimeString(),
             queueDepth: data.queue_depth,
-            podCount: data.pod_count,
+            podCount: data.ready_pod_count ?? data.pod_count,
             desiredReplicas: data.desired_replicas,
             messageRate: parseFloat((data.message_rate ?? 0).toFixed(2)),
           }];
-          return newHistory.slice(-20);
+          return newHistory.slice(-HISTORY_POINTS);
         });
-      } catch {
+      } catch (error) {
         setLoading(false);
+        setFetchError(error.message);
       }
     };
 
     fetchMetrics();
 
-    const interval = setInterval(fetchMetrics, 2000);
+    const interval = setInterval(fetchMetrics, POLL_MS);
 
     return () => clearInterval(interval);
   }, []);
 
-  const timeRanges = [
-    { value: '15m', label: '15m' },
-    { value: '1h', label: '1h' },
-    { value: '6h', label: '6h' },
-    { value: '24h', label: '24h' },
-  ];
-
   const handleExportCSV = () => {
     if (history.length === 0) return;
 
-    const headers = ['Time', 'Queue Depth', 'Pod Count', 'Desired Replicas', 'Message Rate'];
+    const headers = ['Time', 'Queue Depth', 'Ready Pods', 'Desired Replicas', 'Message Rate'];
     const rows = history.map(row => [
       row.time,
       row.queueDepth,
@@ -98,18 +96,11 @@ const LiveMetrics = () => {
   return (
     <div className="live-metrics-page">
       <div className="metrics-filter">
-        <label>Time Range:</label>
-        <div className="time-buttons">
-          {timeRanges.map((range) => (
-            <button
-              key={range.value}
-              className={`time-btn ${timeRange === range.value ? 'active' : ''}`}
-              onClick={() => setTimeRange(range.value)}
-            >
-              {range.label}
-            </button>
-          ))}
-        </div>
+        <label>
+          Last {history.length} samples, refreshed every {POLL_MS / 1000}s
+          {metrics.data_source === 'simulated' && ' · simulated data (no cluster connected)'}
+          {fetchError && ` · connection lost: ${fetchError}`}
+        </label>
         <div className="filter-spacer"></div>
         <button className="export-btn" onClick={handleExportCSV} disabled={history.length === 0}>
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
@@ -129,15 +120,21 @@ const LiveMetrics = () => {
         </Card>
 
         <Card className="metric-card">
-          <h3>Active Pods</h3>
-          <div className="metric-large-value">{metrics.pod_count}</div>
-          <p className="metric-unit">pods running</p>
+          <h3>Ready Pods</h3>
+          <div className="metric-large-value">
+            {metrics.ready_pod_count ?? 0} / {metrics.pod_count ?? 0}
+          </div>
+          <p className="metric-unit">ready / total consumer pods</p>
         </Card>
 
         <Card className="metric-card">
           <h3>Desired Replicas</h3>
           <div className="metric-large-value">{metrics.desired_replicas}</div>
-          <p className="metric-unit">target replicas</p>
+          <p className="metric-unit">
+            {metrics.desired_replicas_source === 'keda'
+              ? 'from KEDA'
+              : `estimated: queue depth ÷ ${metrics.queue_threshold || 50}`}
+          </p>
         </Card>
 
         <Card className="metric-card">
@@ -200,7 +197,7 @@ const LiveMetrics = () => {
 
         <ChartContainer
           title="Pod Count Over Time"
-          subtitle="Active replicas vs desired replicas"
+          subtitle="Ready replicas vs desired replicas"
           height="400px"
         >
           <ResponsiveContainer width="100%" height="100%">
@@ -237,7 +234,7 @@ const LiveMetrics = () => {
                 strokeWidth={2}
                 dot={{ fill: 'var(--color-success)', r: 4 }}
                 activeDot={{ r: 6 }}
-                name="Active Pods"
+                name="Ready Pods"
               />
               <Line
                 type="monotone"

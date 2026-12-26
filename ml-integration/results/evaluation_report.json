@@ -1,0 +1,279 @@
+[
+  {
+    "category": "cold_start",
+    "n_samples": 50,
+    "n_classes": 5,
+    "loocv_accuracy": 0.88,
+    "loocv_accuracy_95ci": [
+      0.7619492111337642,
+      0.9438247628937535
+    ],
+    "loocv_macro_f1": 0.8761904761904763,
+    "majority_baseline_accuracy": 0.2,
+    "permutation_p_value": 0.009900990099009901,
+    "per_class_recall": {
+      "container_runtime_slow": 0.9,
+      "image_pull_latency": 0.9,
+      "init_container_delay": 1.0,
+      "readiness_probe_failure": 1.0,
+      "registry_timeout": 0.6
+    },
+    "confusion_matrix": {
+      "labels": [
+        "container_runtime_slow",
+        "image_pull_latency",
+        "init_container_delay",
+        "readiness_probe_failure",
+        "registry_timeout"
+      ],
+      "matrix": [
+        [
+          9,
+          0,
+          0,
+          0,
+          1
+        ],
+        [
+          0,
+          9,
+          0,
+          0,
+          1
+        ],
+        [
+          0,
+          0,
+          10,
+          0,
+          0
+        ],
+        [
+          0,
+          0,
+          0,
+          10,
+          0
+        ],
+        [
+          2,
+          2,
+          0,
+          0,
+          6
+        ]
+      ]
+    },
+    "constant_features": [
+      "readiness_probe_timeout_seconds"
+    ],
+    "label_identifying_features": [],
+    "top_features": [
+      {
+        "name": "image_size_estimate_mb",
+        "importance": 0.1310268000153594
+      },
+      {
+        "name": "init_container_count",
+        "importance": 0.09993998002961386
+      },
+      {
+        "name": "total_cold_start_seconds",
+        "importance": 0.09086638670498444
+      },
+      {
+        "name": "image_pull_ratio",
+        "importance": 0.08883887242722377
+      },
+      {
+        "name": "image_pull_duration_seconds",
+        "importance": 0.08069022665276547
+      }
+    ]
+  },
+  {
+    "category": "scheduling",
+    "n_samples": 50,
+    "n_classes": 5,
+    "loocv_accuracy": 1.0,
+    "loocv_accuracy_95ci": [
+      0.9286499658256813,
+      1.0
+    ],
+    "loocv_macro_f1": 1.0,
+    "majority_baseline_accuracy": 0.2,
+    "permutation_p_value": 0.009900990099009901,
+    "per_class_recall": {
+      "insufficient_resources": 1.0,
+      "node_affinity_mismatch": 1.0,
+      "pdb_violation": 1.0,
+      "resource_quota_exceeded": 1.0,
+      "taint_conflict": 1.0
+    },
+    "confusion_matrix": {
+      "labels": [
+        "insufficient_resources",
+        "node_affinity_mismatch",
+        "pdb_violation",
+        "resource_quota_exceeded",
+        "taint_conflict"
+      ],
+      "matrix": [
+        [
+          10,
+          0,
+          0,
+          0,
+          0
+        ],
+        [
+          0,
+          10,
+          0,
+          0,
+          0
+        ],
+        [
+          0,
+          0,
+          10,
+          0,
+          0
+        ],
+        [
+          0,
+          0,
+          0,
+          10,
+          0
+        ],
+        [
+          0,
+          0,
+          0,
+          0,
+          10
+        ]
+      ]
+    },
+    "constant_features": [
+      "has_node_selector",
+      "has_tolerations",
+      "pod_priority",
+      "node_count_in_cluster",
+      "available_cpu_millicores"
+    ],
+    "label_identifying_features": [
+      "scheduling_attempts",
+      "has_node_affinity"
+    ],
+    "top_features": [
+      {
+        "name": "scheduling_duration_seconds",
+        "importance": 0.23033627136190074
+      },
+      {
+        "name": "has_node_affinity",
+        "importance": 0.21992422170881273
+      },
+      {
+        "name": "memory_request_mb",
+        "importance": 0.15987869744968625
+      },
+      {
+        "name": "resource_pressure_score",
+        "importance": 0.15139576146684827
+      },
+      {
+        "name": "cpu_request_millicores",
+        "importance": 0.13199905323079558
+      }
+    ]
+  },
+  {
+    "category": "metric_propagation",
+    "n_samples": 40,
+    "n_classes": 4,
+    "loocv_accuracy": 1.0,
+    "loocv_accuracy_95ci": [
+      0.9123754607496077,
+      1.0
+    ],
+    "loocv_macro_f1": 1.0,
+    "majority_baseline_accuracy": 0.25,
+    "permutation_p_value": 0.009900990099009901,
+    "per_class_recall": {
+      "hpa_sync_delay": 1.0,
+      "keda_polling_delay": 1.0,
+      "metrics_server_lag": 1.0,
+      "prometheus_scrape_gap": 1.0
+    },
+    "confusion_matrix": {
+      "labels": [
+        "hpa_sync_delay",
+        "keda_polling_delay",
+        "metrics_server_lag",
+        "prometheus_scrape_gap"
+      ],
+      "matrix": [
+        [
+          10,
+          0,
+          0,
+          0
+        ],
+        [
+          0,
+          10,
+          0,
+          0
+        ],
+        [
+          0,
+          0,
+          10,
+          0
+        ],
+        [
+          0,
+          0,
+          0,
+          10
+        ]
+      ]
+    },
+    "constant_features": [
+      "keda_cooldown_period_seconds",
+      "trigger_threshold",
+      "time_since_last_scale_seconds",
+      "desired_vs_current_gap",
+      "hpa_sync_period_seconds"
+    ],
+    "label_identifying_features": [
+      "lag_to_polling_ratio",
+      "scale_responsiveness_score"
+    ],
+    "top_features": [
+      {
+        "name": "queue_depth_at_lag",
+        "importance": 0.36144354704837844
+      },
+      {
+        "name": "scale_responsiveness_score",
+        "importance": 0.21016584552791076
+      },
+      {
+        "name": "lag_to_polling_ratio",
+        "importance": 0.1842500564186234
+      },
+      {
+        "name": "keda_polling_interval_seconds",
+        "importance": 0.1316849180563648
+      },
+      {
+        "name": "metric_lag_seconds",
+        "importance": 0.11245563294872259
+      }
+    ]
+  }
+]

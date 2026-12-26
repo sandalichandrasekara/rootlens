@@ -1,19 +1,32 @@
 """
 Hybrid vs Rule-Only vs ML-Only Confidence Comparison
 
-Demonstrates the value of the hybrid 60/40 confidence combination by
-evaluating three strategies on the held-out test sets for all three
-RCA categories:
+Compares three ways of scoring confidence in the sub-cause diagnosis:
 
-  1. Rule-only   — deterministic rule-based confidence (baseline)
-  2. ML-only     — ML model probability as confidence
-  3. Hybrid      — 0.6 * rule_confidence + 0.4 * ml_confidence
+  1. Rule-only   - the rule engine's confidence for the category
+  2. ML-only     - the explainer's top class probability
+  3. Hybrid      - 0.6 * rule_confidence + 0.4 * ml_confidence (pkg/rca/engine.go)
+
+The rule engine's confidence is a constant per category (0.85 cold start,
+0.80 scheduling, 0.75 metric propagation when the delay is above threshold;
+see classifyRootCause). It does not depend on whether the ML sub-cause is
+right. An earlier version of this script set rule confidence to 0.85 when the
+ML prediction was correct and 0.65 when it was wrong, which used the answer to
+build the score and made the rule and hybrid strategies look better calibrated
+than they can be.
+
+Because rule confidence is constant within a category, the hybrid score is a
+linear rescaling of the ML score: it ranks predictions in exactly the same
+order, so it cannot separate right from wrong answers any better than ML-only.
+It only shifts and compresses the values, which changes calibration (Brier).
+
+Probabilities are out-of-fold (leave-one-out over train+val+test), because
+the fixed test sets have only 6-8 samples.
 
 Metrics reported:
-  - Mean confidence when prediction is CORRECT
-  - Mean confidence when prediction is WRONG (calibration check)
+  - Mean confidence when the sub-cause is CORRECT / WRONG
+  - Gap (correct - wrong): higher = better separation
   - Brier score (lower = better calibrated)
-  - Mean confidence gap (correct - wrong): higher gap = better discrimination
 
 Usage:
     cd ml-integration
@@ -21,94 +34,51 @@ Usage:
 """
 
 import os
-import pickle
 import numpy as np
-from sklearn.preprocessing import LabelEncoder, StandardScaler
-from sklearn.metrics import brier_score_loss
+from sklearn.model_selection import LeaveOneOut, cross_val_predict
 
-# Paths
-SCRIPT_DIR  = os.path.dirname(os.path.abspath(__file__))
-EXPLAINER_DIR = os.path.join(SCRIPT_DIR, 'results', 'explainers')
-DATA_DIR    = os.path.join(SCRIPT_DIR, 'data')
+from evaluate_models import load_all, make_model
 
-RULE_CONFIDENCE_CORRECT = 0.85   # engine emits ~0.85 when rules fire cleanly
-RULE_CONFIDENCE_WRONG   = 0.65   # engine emits ~0.65 near decision boundaries
+SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
+
+# Rule-engine confidence when the dominant delay is above its threshold
+# (pkg/rca/engine.go, classifyRootCause).
+RULE_CONFIDENCE = {
+    'cold_start': 0.85,
+    'scheduling': 0.80,
+    'metric_propagation': 0.75,
+}
 
 HYBRID_RULE_WEIGHT = 0.6
 HYBRID_ML_WEIGHT   = 0.4
 
 
-# Helpers
+def evaluate_category(category: str, _model_prefix: str = None):
+    """Evaluate the three confidence strategies with out-of-fold predictions."""
+    X, y, _ = load_all(category)
+    proba = cross_val_predict(make_model(), X, y, cv=LeaveOneOut(), method='predict_proba')
+    classes = np.array(sorted(set(y)))
+    pred = classes[proba.argmax(axis=1)]
+    ml_conf = proba.max(axis=1)
+    correct_mask = pred == y
 
-def load_test_data(category: str):
-    """Return (X_test, y_test_str) for a given category."""
-    test_path = os.path.join(DATA_DIR, category, f"{category}_test.npz")
-    if not os.path.exists(test_path):
-        raise FileNotFoundError(f"Test data not found: {test_path}")
-    data = np.load(test_path, allow_pickle=True)
-    return data['features'], data['labels']
-
-
-def load_explainer(prefix: str):
-    """Load model, scaler, label_encoder for a given explainer prefix."""
-    model = pickle.load(open(os.path.join(EXPLAINER_DIR, f'{prefix}_explainer.pkl'), 'rb'))
-    scaler = pickle.load(open(os.path.join(EXPLAINER_DIR, f'{prefix}_scaler.pkl'), 'rb'))
-    encoder = pickle.load(open(os.path.join(EXPLAINER_DIR, f'{prefix}_label_encoder.pkl'), 'rb'))
-    return model, scaler, encoder
-
-
-def evaluate_category(category: str, model_prefix: str):
-    """
-    Evaluate all three confidence strategies on a category's test set.
-    Returns a dict of results.
-    """
-    X_test, y_test_str = load_test_data(category)
-    model, scaler, encoder = load_explainer(model_prefix)
-
-    X_scaled = scaler.transform(X_test)
-    y_encoded = encoder.transform(y_test_str)
-
-    # ML predictions and probabilities
-    proba = model.predict_proba(X_scaled)               
-    pred_encoded = np.argmax(proba, axis=1)
-    ml_confidence = proba[np.arange(len(proba)), pred_encoded]
-
-    correct_mask = pred_encoded == y_encoded
-
-    # Strategy 1: Rule-only 
-    rule_conf = np.where(correct_mask, RULE_CONFIDENCE_CORRECT, RULE_CONFIDENCE_WRONG)
-
-    # Strategy 2: ML-only
-    ml_conf = ml_confidence
-
-    # Strategy 3: Hybrid
+    rule_conf = np.full(len(y), RULE_CONFIDENCE[category])
     hybrid_conf = HYBRID_RULE_WEIGHT * rule_conf + HYBRID_ML_WEIGHT * ml_conf
 
-    # Metrics
-    n = len(y_encoded)
-    n_correct = correct_mask.sum()
-    accuracy = n_correct / n
-
     def stats(conf, correct):
-        """Return mean conf on correct, mean conf on wrong, brier, gap."""
-        mean_correct = conf[correct].mean() if correct.sum() > 0 else float('nan')
-        mean_wrong   = conf[~correct].mean() if (~correct).sum() > 0 else float('nan')
-        # Brier score: treat confidence as P(correct)
+        mean_correct = conf[correct].mean() if correct.any() else float('nan')
+        mean_wrong = conf[~correct].mean() if (~correct).any() else float('nan')
         brier = ((conf - correct.astype(float)) ** 2).mean()
-        gap = mean_correct - mean_wrong if not (np.isnan(mean_correct) or np.isnan(mean_wrong)) else float('nan')
-        return mean_correct, mean_wrong, brier, gap
-
-    r_correct, r_wrong, r_brier, r_gap = stats(rule_conf,   correct_mask)
-    m_correct, m_wrong, m_brier, m_gap = stats(ml_conf,     correct_mask)
-    h_correct, h_wrong, h_brier, h_gap = stats(hybrid_conf, correct_mask)
+        gap = mean_correct - mean_wrong
+        return {'mean_correct': mean_correct, 'mean_wrong': mean_wrong, 'brier': brier, 'gap': gap}
 
     return {
-        'category':   category,
-        'n':          n,
-        'accuracy':   accuracy,
-        'rule':   {'mean_correct': r_correct, 'mean_wrong': r_wrong, 'brier': r_brier, 'gap': r_gap},
-        'ml':     {'mean_correct': m_correct, 'mean_wrong': m_wrong, 'brier': m_brier, 'gap': m_gap},
-        'hybrid': {'mean_correct': h_correct, 'mean_wrong': h_wrong, 'brier': h_brier, 'gap': h_gap},
+        'category': category,
+        'n': len(y),
+        'accuracy': correct_mask.mean(),
+        'rule': stats(rule_conf, correct_mask),
+        'ml': stats(ml_conf, correct_mask),
+        'hybrid': stats(hybrid_conf, correct_mask),
     }
 
 
@@ -180,7 +150,7 @@ def main():
         try:
             r = evaluate_category(data_subdir, model_prefix)
             results.append(r)
-            print(f"  [{model_prefix}] loaded OK — {r['n']} test samples, acc={r['accuracy']:.0%}")
+            print(f"  [{model_prefix}] {r['n']} samples (out-of-fold), sub-cause acc={r['accuracy']:.0%}")
         except FileNotFoundError as e:
             print(f"  SKIP [{model_prefix}]: {e}")
 

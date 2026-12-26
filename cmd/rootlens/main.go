@@ -4,7 +4,6 @@ import (
 	"flag"
 	"fmt"
 	"os"
-	"path/filepath"
 	"time"
 
 	"github.com/sandalichandrasekara/rootlens/pkg/collector"
@@ -139,9 +138,7 @@ func handleAnalyze(namespace, labelSelector string, logger *utils.Logger) {
 		config.RabbitMQ.TLS,
 	)
 
-	homeDir, _ := os.UserHomeDir()
-	kubeconfigPath := filepath.Join(homeDir, ".kube", "config")
-	k8sCollector, err := collector.NewK8sCollector(kubeconfigPath, namespace)
+	k8sCollector, err := collector.NewK8sCollector("", namespace)
 	if err != nil {
 		logger.Error("Failed to create K8s collector: %v", err)
 		os.Exit(1)
@@ -198,9 +195,7 @@ func handleMonitor(interval, duration int, namespace, labelSelector string, logg
 		config.RabbitMQ.TLS,
 	)
 
-	homeDir, _ := os.UserHomeDir()
-	kubeconfigPath := filepath.Join(homeDir, ".kube", "config")
-	k8sCollector, err := collector.NewK8sCollector(kubeconfigPath, namespace)
+	k8sCollector, err := collector.NewK8sCollector("", namespace)
 	if err != nil {
 		logger.Error("Failed to create K8s collector: %v", err)
 		os.Exit(1)
@@ -294,13 +289,16 @@ func managementPort(tls bool) int {
 	return 15672
 }
 
+// calculateDesiredReplicas estimates replicas the way the HPA does for a KEDA
+// QueueLength trigger: ceil(queueDepth / threshold), between 1 and MaxReplicas.
 func calculateDesiredReplicas(queueDepth int) int {
-	replicas := queueDepth / config.MessagesPerPod
+	threshold := config.DefaultQueueThreshold()
+	replicas := (queueDepth + threshold - 1) / threshold
 	if replicas < 1 {
 		replicas = 1
 	}
-	if replicas > 10 {
-		replicas = 10
+	if replicas > config.MaxReplicas {
+		replicas = config.MaxReplicas
 	}
 	return replicas
 }

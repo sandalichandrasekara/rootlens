@@ -16,7 +16,25 @@ func DefaultRCAConfig() types.RCAConfig {
 	}
 }
 
+// MessagesPerPod is the default KEDA QueueLength trigger value (messages per
+// replica). It matches deployments/kubernetes/keda-scaledobject.yaml; when
+// KEDA is reachable the API reads the live value from the ScaledObject.
 const MessagesPerPod = 50
+
+// MaxReplicas matches maxReplicaCount in the ScaledObject.
+const MaxReplicas = 10
+
+// DefaultQueueThreshold returns the trigger threshold used when KEDA is not
+// reachable (env RCA_QUEUE_THRESHOLD, default MessagesPerPod).
+func DefaultQueueThreshold() int {
+	return getEnvInt("RCA_QUEUE_THRESHOLD", MessagesPerPod)
+}
+
+// QueuePollIntervalSeconds is how often the API samples queue depth to detect
+// the start of a scale-up (env QUEUE_POLL_INTERVAL_SECONDS, default 2; 0 disables).
+func QueuePollIntervalSeconds() int {
+	return getEnvInt("QUEUE_POLL_INTERVAL_SECONDS", 2)
+}
 
 // LoadRabbitMQConfig loads RabbitMQ configuration from environment variables
 func LoadRabbitMQConfig() types.RabbitMQConfig {

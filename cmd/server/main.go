@@ -1,12 +1,16 @@
 package main
 
 import (
-	"fmt"
+	"context"
+	"errors"
 	"log"
 	"net/http"
+	"os"
+	"os/signal"
+	"syscall"
+	"time"
 
 	"github.com/joho/godotenv"
-	"github.com/prometheus/client_golang/prometheus/promhttp"
 	"github.com/sandalichandrasekara/rootlens/pkg/api"
 	"github.com/sandalichandrasekara/rootlens/pkg/config"
 	"github.com/sandalichandrasekara/rootlens/pkg/metrics"
@@ -15,11 +19,8 @@ import (
 )
 
 func main() {
-	godotenv.Load()
+	_ = godotenv.Load() // optional .env for local development
 
-	fmt.Println("  RootLens Dashboard Server")
-
-	store := storage.NewStore()
 	cfg := types.Config{
 		RabbitMQ: config.LoadRabbitMQConfig(),
 		RCA:      config.DefaultRCAConfig(),
@@ -32,42 +33,43 @@ func main() {
 	metrics.KEDACurrentReplicas.Set(0)
 	metrics.KEDADesiredReplicas.Set(0)
 
-	server, err := api.NewServer(store, cfg)
+	server, err := api.NewServer(storage.NewStore(), cfg)
 	if err != nil {
 		log.Fatalf("Failed to create server: %v", err)
 	}
 
-	mux := http.NewServeMux()
-	mux.Handle("/metrics", promhttp.Handler())
-	mux.HandleFunc("/api/health", api.JSONContentType(server.HandleHealthCheck))
-	mux.HandleFunc("/api/metrics", api.JSONContentType(server.HandleGetMetrics))
-	mux.HandleFunc("/api/rca/run", api.JSONContentType(api.EnforceJSONContentType(server.HandleRunRCA)))
-	mux.HandleFunc("/api/rca/latest", api.JSONContentType(server.HandleGetLatestRCA))
-	mux.HandleFunc("/api/rca/history", api.JSONContentType(server.HandleGetRCAHistory))
-	mux.HandleFunc("/api/rca/stats", api.JSONContentType(server.HandleGetRCAStats))
-	mux.HandleFunc("/api/rca/clear", api.JSONContentType(server.HandleClearRCAHistory))
-	mux.HandleFunc("/api/rca/test", api.JSONContentType(api.EnforceJSONContentType(server.HandleTestRCA)))
-	mux.HandleFunc("/api/workload/generate", api.JSONContentType(api.EnforceJSONContentType(server.HandleGenerateWorkload)))
-	mux.HandleFunc("/api/workload/purge", api.JSONContentType(api.EnforceJSONContentType(server.HandlePurgeQueue)))
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	server.Start(ctx)
 
-	handler := api.SecurityHeaders(api.CORSMiddleware(api.InstrumentRequests(mux)))
-
-	port := ":8080"
-	fmt.Printf("\n Server starting on http://localhost%s\n", port)
-	fmt.Println("\nAPI Endpoints:")
-	fmt.Println("  GET  /metrics          (Prometheus format)")
-	fmt.Println("  GET  /api/health")
-	fmt.Println("  GET  /api/metrics      (JSON format)")
-	fmt.Println("  POST /api/rca/run")
-	fmt.Println("  GET  /api/rca/latest")
-	fmt.Println("  POST /api/rca/test")
-	fmt.Println("  GET  /api/rca/history")
-	fmt.Println("  GET  /api/rca/stats")
-	fmt.Println("  DEL  /api/rca/clear")
-	fmt.Println("  POST /api/workload/generate")
-	fmt.Println("  POST /api/workload/purge")
-
-	if err := http.ListenAndServe(port, handler); err != nil {
-		log.Fatalf("Server failed: %v", err)
+	httpServer := &http.Server{
+		Addr:              ":" + envOr("PORT", "8080"),
+		Handler:           api.NewRouter(server),
+		ReadHeaderTimeout: 5 * time.Second,
+		ReadTimeout:       15 * time.Second,
+		WriteTimeout:      30 * time.Second,
+		IdleTimeout:       60 * time.Second,
 	}
+
+	go func() {
+		log.Printf("RootLens API listening on %s", httpServer.Addr)
+		if err := httpServer.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+			log.Fatalf("Server failed: %v", err)
+		}
+	}()
+
+	<-ctx.Done()
+	log.Print("Shutting down...")
+	shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	if err := httpServer.Shutdown(shutdownCtx); err != nil {
+		log.Printf("Graceful shutdown failed: %v", err)
+	}
+}
+
+func envOr(key, def string) string {
+	if v := os.Getenv(key); v != "" {
+		return v
+	}
+	return def
 }

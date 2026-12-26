@@ -30,7 +30,7 @@ func NewRabbitMQCollector(host string, port int, username, password, queueName, 
 		queueName: queueName,
 		vhost:     vhost,
 		useTLS:    useTLS,
-		client:    &http.Client{Timeout: 10 * time.Second},
+		client:    &http.Client{Timeout: 3 * time.Second},
 	}
 }
 

@@ -35,6 +35,7 @@ type SubCauseResult struct {
 	Probabilities   map[string]float64        `json:"probabilities"`
 	Explanation     types.SubCauseExplanation `json:"explanation"`
 	Recommendations []string                  `json:"recommendations"`
+	ModelQuality    *types.ModelQuality       `json:"model_quality,omitempty"`
 	Error           string                    `json:"error,omitempty"`
 	Details         string                    `json:"details,omitempty"`
 }

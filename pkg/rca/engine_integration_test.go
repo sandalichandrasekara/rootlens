@@ -65,7 +65,7 @@ func TestIntegration_ColdStartWithSubCause(t *testing.T) {
 	// Create pod metrics that indicate cold start (image pull scenario)
 	// Cold start = ReadyTime - ScheduledTime = 15s (DOMINANT)
 	// Scheduling = ScheduledTime - CreatedTime = 2s
-	// Metric lag = Timestamp - LastScalingEvent = 5s
+	// Metric lag = first pod CreatedTime - QueueBreachTime = 5s
 	podMetrics := []types.K8sMetrics{
 		{
 			PodName:            "test-consumer-abc123",
@@ -83,7 +83,8 @@ func TestIntegration_ColdStartWithSubCause(t *testing.T) {
 	}
 
 	telemetry := &types.TelemetryData{
-		Timestamp: now,
+		Timestamp:       now,
+		QueueBreachTime: now.Add(-22 * time.Second), // queue breach 5s before the pod was created
 		RabbitMQMetrics: types.RabbitMQMetrics{
 			QueueName:     "tasks",
 			MessageCount:  500,
@@ -140,7 +141,7 @@ func TestIntegration_SchedulingWithSubCause(t *testing.T) {
 	// Scheduling = ContainerStartTime - ScheduledTime = 15s (DOMINANT)
 	// Scheduling = ScheduledTime - CreatedTime = 15s (DOMINANT)
 	// Cold start = ReadyTime - ScheduledTime = 2s
-	// Metric lag = Timestamp - LastScalingEvent = 5s
+	// Metric lag = first pod CreatedTime - QueueBreachTime = 5s
 	podMetrics := []types.K8sMetrics{
 		{
 			PodName:            "test-consumer-def456",
@@ -155,7 +156,8 @@ func TestIntegration_SchedulingWithSubCause(t *testing.T) {
 	}
 
 	telemetry := &types.TelemetryData{
-		Timestamp: now,
+		Timestamp:       now,
+		QueueBreachTime: now.Add(-22 * time.Second), // queue breach 5s before the pod was created
 		RabbitMQMetrics: types.RabbitMQMetrics{
 			QueueName:     "tasks",
 			MessageCount:  300,
@@ -220,7 +222,8 @@ func TestIntegration_MetricPropagationWithSubCause(t *testing.T) {
 	}
 
 	telemetry := &types.TelemetryData{
-		Timestamp: now,
+		Timestamp:       now,
+		QueueBreachTime: now.Add(-93 * time.Second), // queue breach 90s before the pod was created
 		RabbitMQMetrics: types.RabbitMQMetrics{
 			QueueName:     "tasks",
 			MessageCount:  800,

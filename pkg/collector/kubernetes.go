@@ -9,7 +9,6 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/kubernetes"
-	"k8s.io/client-go/tools/clientcmd"
 )
 
 type K8sCollector struct {
@@ -19,7 +18,7 @@ type K8sCollector struct {
 }
 
 func NewK8sCollector(kubeconfigPath, namespace string) (*K8sCollector, error) {
-	config, err := clientcmd.BuildConfigFromFlags("", kubeconfigPath)
+	config, err := RESTConfig(kubeconfigPath)
 	if err != nil {
 		return nil, fmt.Errorf("failed to build kubeconfig: %w", err)
 	}
@@ -182,4 +181,12 @@ func populateSpecMetrics(metric *types.K8sMetrics, pod *corev1.Pod) {
 			metric.MemoryRequestMB += float64(q.Value()) / (1024 * 1024)
 		}
 	}
+}
+
+// Ping checks that the Kubernetes API is reachable and the namespace's pods
+// can be listed. Creating a client does not contact the cluster, so this is
+// the only reliable connectivity check.
+func (k *K8sCollector) Ping(ctx context.Context) error {
+	_, err := k.clientset.CoreV1().Pods(k.namespace).List(ctx, metav1.ListOptions{Limit: 1})
+	return err
 }

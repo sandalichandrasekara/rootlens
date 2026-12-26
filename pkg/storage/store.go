@@ -22,8 +22,16 @@ type MetricsSnapshot struct {
 	QueueDepth      int       `json:"queue_depth"`
 	ConsumerCount   int       `json:"consumer_count"`
 	PodCount        int       `json:"pod_count"`
+	ReadyPodCount   int       `json:"ready_pod_count"`
 	DesiredReplicas int       `json:"desired_replicas"`
 	MessageRate     float64   `json:"message_rate"`
+	// DataSource is "live" when the values come from RabbitMQ and the cluster,
+	// "simulated" in demo mode.
+	DataSource string `json:"data_source"`
+	// DesiredReplicasSource is "keda" when read from the KEDA HPA, or
+	// "estimate" when computed from queue depth / trigger threshold.
+	DesiredReplicasSource string `json:"desired_replicas_source"`
+	QueueThreshold        int    `json:"queue_threshold"`
 }
 
 // NewStore creates a new storage instance

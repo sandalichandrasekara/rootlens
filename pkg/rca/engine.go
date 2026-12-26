@@ -3,6 +3,7 @@ package rca
 import (
 	"context"
 	"fmt"
+	"math"
 	"time"
 
 	"github.com/sandalichandrasekara/rootlens/pkg/ml"
@@ -30,7 +31,7 @@ func NewEngine(config types.RCAConfig) *Engine {
 func NewEngineWithML(rcaCfg types.RCAConfig, mlCfg types.MLConfig, logger *logrus.Logger) *Engine {
 	ruleWeight := mlCfg.RuleWeight
 	mlWeight := mlCfg.MLWeight
-	if ruleWeight == 0 || mlWeight == 0 {
+	if ruleWeight <= 0 || mlWeight <= 0 {
 		ruleWeight = 0.6
 		mlWeight = 0.4
 	}
@@ -62,6 +63,11 @@ func NewEngineWithML(rcaCfg types.RCAConfig, mlCfg types.MLConfig, logger *logru
 	return e
 }
 
+// scalingWindow bounds which pods belong to the current scale-up. Pods created
+// earlier are steady-state replicas; their start-up delays are history and must
+// not be attributed to the scaling event being diagnosed.
+const scalingWindow = 5 * time.Minute
+
 // Analyze performs root cause analysis on telemetry data
 func (e *Engine) Analyze(
 	telemetry *types.TelemetryData,
@@ -76,25 +82,29 @@ func (e *Engine) Analyze(
 		ContributingCauses: []types.ContributingCause{},
 	}
 
-	if len(podMetrics) == 0 {
+	now := referenceTime(telemetry)
+	scaling := scalingPods(podMetrics, now)
+	scalingInProgress := telemetry.KEDAMetrics.DesiredReplicas >
+		telemetry.KEDAMetrics.CurrentReplicas
+	queueBreached := !telemetry.QueueBreachTime.IsZero()
+
+	// Scale-from-zero has no pods yet; a queue breach with scaling pending is
+	// still diagnosable (the delay is metric propagation).
+	if len(podMetrics) == 0 && !(queueBreached && scalingInProgress) {
 		result.RootCause = types.Unknown
 		result.Confidence = 0.0
 		result.Evidence = append(result.Evidence, "No consumer pods found")
 		return result, nil
 	}
 
-	recentPods := e.hasRecentPodCreation(podMetrics, 60*time.Second)
-	scalingInProgress := telemetry.KEDAMetrics.DesiredReplicas >
-		telemetry.KEDAMetrics.CurrentReplicas
-
-	if !scalingInProgress && !recentPods {
+	if !scalingInProgress && len(scaling) == 0 {
 		result.RootCause = types.Unknown
 		result.Confidence = 0.0
 		result.Evidence = append(result.Evidence, "No recent scaling event detected")
 		return result, nil
 	}
 
-	if telemetry.RabbitMQMetrics.MessageCount == 0 && !recentPods {
+	if telemetry.RabbitMQMetrics.MessageCount == 0 && len(scaling) == 0 {
 		result.RootCause = types.Unknown
 		result.Confidence = 0.0
 		result.Evidence = append(
@@ -104,9 +114,9 @@ func (e *Engine) Analyze(
 		return result, nil
 	}
 
-	coldStartDelay := e.detectColdStart(podMetrics)
-	schedulingDelay := e.detectSchedulingDelay(podMetrics)
-	metricLag := e.detectMetricLag(telemetry)
+	coldStartDelay := e.detectColdStart(scaling, now)
+	schedulingDelay := e.detectSchedulingDelay(scaling, now)
+	metricLag := e.detectMetricLag(telemetry, podMetrics)
 
 	result = e.classifyRootCause(
 		coldStartDelay,
@@ -115,35 +125,50 @@ func (e *Engine) Analyze(
 		telemetry,
 		podMetrics,
 	)
+	if !queueBreached {
+		result.Evidence = append(result.Evidence,
+			"Metric propagation lag not measured: no queue threshold breach was observed")
+	}
 
 	return result, nil
 }
 
-// hasRecentPodCreation checks if any pods were created recently
-func (e *Engine) hasRecentPodCreation(
-	podMetrics []types.K8sMetrics,
-	within time.Duration,
-) bool {
-	now := time.Now()
+// referenceTime is the "now" for in-progress delays: the telemetry timestamp,
+// so an analysis is reproducible from its inputs.
+func referenceTime(telemetry *types.TelemetryData) time.Time {
+	if telemetry != nil && !telemetry.Timestamp.IsZero() {
+		return telemetry.Timestamp
+	}
+	return time.Now()
+}
+
+// scalingPods returns the pods that belong to the current scale-up: created
+// within scalingWindow, or not yet ready.
+func scalingPods(podMetrics []types.K8sMetrics, now time.Time) []types.K8sMetrics {
+	var out []types.K8sMetrics
 	for _, pod := range podMetrics {
-		if pod.ScheduledTime != nil {
-			if now.Sub(*pod.ScheduledTime) <= within {
-				return true
-			}
+		start := pod.CreatedTime
+		if start == nil {
+			start = pod.ScheduledTime
+		}
+		recent := start != nil && now.Sub(*start) <= scalingWindow
+		if recent || pod.ReadyTime == nil {
+			out = append(out, pod)
 		}
 	}
-	return false
+	return out
 }
 
 // detectColdStart returns the largest time from scheduling to ready across the
 // pods: image pull, init containers, container creation and readiness probes.
+// A scheduled pod that is not ready yet counts up to now.
 //
 // Earlier versions measured ReadyTime - ContainerStartTime, which only covers
 // the readiness phase and pushed image-pull time into the scheduling bucket.
-func (e *Engine) detectColdStart(podMetrics []types.K8sMetrics) time.Duration {
+func (e *Engine) detectColdStart(podMetrics []types.K8sMetrics, now time.Time) time.Duration {
 	var maxColdStart time.Duration
-	for _, pod := range podMetrics {
-		if d := coldStartOf(&pod); d > maxColdStart {
+	for i := range podMetrics {
+		if d := coldStartOf(&podMetrics[i], now); d > maxColdStart {
 			maxColdStart = d
 		}
 	}
@@ -151,32 +176,40 @@ func (e *Engine) detectColdStart(podMetrics []types.K8sMetrics) time.Duration {
 }
 
 // detectSchedulingDelay returns the largest time a pod waited to be placed on a
-// node (creation to PodScheduled=True).
+// node (creation to PodScheduled=True). A pod still Pending counts up to now.
 //
 // Earlier versions measured ContainerStartTime - ScheduledTime, which is image
-// pull and container creation, not scheduling.
-func (e *Engine) detectSchedulingDelay(podMetrics []types.K8sMetrics) time.Duration {
+// pull and container creation, and ignored Pending pods entirely.
+func (e *Engine) detectSchedulingDelay(podMetrics []types.K8sMetrics, now time.Time) time.Duration {
 	var maxSchedulingDelay time.Duration
-	for _, pod := range podMetrics {
-		if d := schedulingDelayOf(&pod); d > maxSchedulingDelay {
+	for i := range podMetrics {
+		if d := schedulingDelayOf(&podMetrics[i], now); d > maxSchedulingDelay {
 			maxSchedulingDelay = d
 		}
 	}
 	return maxSchedulingDelay
 }
 
-func coldStartOf(pod *types.K8sMetrics) time.Duration {
-	if pod.ScheduledTime == nil || pod.ReadyTime == nil {
+func coldStartOf(pod *types.K8sMetrics, now time.Time) time.Duration {
+	if pod.ScheduledTime == nil {
 		return 0
 	}
-	return nonNegative(pod.ReadyTime.Sub(*pod.ScheduledTime))
+	end := now
+	if pod.ReadyTime != nil {
+		end = *pod.ReadyTime
+	}
+	return nonNegative(end.Sub(*pod.ScheduledTime))
 }
 
-func schedulingDelayOf(pod *types.K8sMetrics) time.Duration {
-	if pod.CreatedTime == nil || pod.ScheduledTime == nil {
+func schedulingDelayOf(pod *types.K8sMetrics, now time.Time) time.Duration {
+	if pod.CreatedTime == nil {
 		return 0
 	}
-	return nonNegative(pod.ScheduledTime.Sub(*pod.CreatedTime))
+	end := now
+	if pod.ScheduledTime != nil {
+		end = *pod.ScheduledTime
+	}
+	return nonNegative(end.Sub(*pod.CreatedTime))
 }
 
 func nonNegative(d time.Duration) time.Duration {
@@ -200,14 +233,39 @@ func slowestPod(podMetrics []types.K8sMetrics, delay func(*types.K8sMetrics) tim
 	return best
 }
 
-func (e *Engine) detectMetricLag(telemetry *types.TelemetryData) time.Duration {
-	if !telemetry.KEDAMetrics.LastScalingEvent.IsZero() {
-		lag := telemetry.Timestamp.Sub(telemetry.KEDAMetrics.LastScalingEvent)
-		if lag < 0 {
-			lag = 0
-		}
-		return lag
+// detectMetricLag measures the time from the queue crossing the KEDA trigger
+// threshold to the creation of the first pod in response. If no pod has been
+// created since the breach and scaling is still pending, it counts up to now.
+//
+// Earlier versions used now - ScaledObject.status.lastActiveTime. KEDA updates
+// lastActiveTime on every polling cycle while the trigger is active, so that
+// value is time since the last poll, not propagation lag; and the fallback
+// (earliest pod scheduled time) grew without bound and made
+// METRIC_PROPAGATION_LAG win whenever old pods existed.
+func (e *Engine) detectMetricLag(telemetry *types.TelemetryData, podMetrics []types.K8sMetrics) time.Duration {
+	breach := telemetry.QueueBreachTime
+	if breach.IsZero() {
+		return 0
 	}
+
+	var firstResponse *time.Time
+	for i := range podMetrics {
+		created := podMetrics[i].CreatedTime
+		if created == nil || created.Before(breach) {
+			continue
+		}
+		if firstResponse == nil || created.Before(*firstResponse) {
+			firstResponse = created
+		}
+	}
+	if firstResponse != nil {
+		return nonNegative(firstResponse.Sub(breach))
+	}
+	if telemetry.KEDAMetrics.DesiredReplicas > telemetry.KEDAMetrics.CurrentReplicas ||
+		len(podMetrics) == 0 {
+		return nonNegative(referenceTime(telemetry).Sub(breach))
+	}
+	// Enough replicas were already running; no scale-up was needed.
 	return 0
 }
 
@@ -352,12 +410,20 @@ func (e *Engine) AnalyzeWithML(ctx context.Context, telemetry *types.TelemetryDa
 		RootCause:           string(ruleResult.RootCause),
 		RuleBasedConfidence: ruleResult.Confidence,
 		FinalConfidence:     ruleResult.Confidence,
+		RuleWeight:          e.RuleWeight,
+		MLWeight:            e.MLWeight,
 		Evidence:            ruleResult.Evidence,
 		Recommendations:     ruleResult.Recommendations,
+		ContributingCauses:  ruleResult.ContributingCauses,
+		Delays:              e.delayBreakdown(ruleResult),
 		Timestamp:           time.Now().Format(time.RFC3339),
 		DetectedAt:          ruleResult.DetectedAt.Format(time.RFC3339),
 	}
 
+	if result.RootCause == string(types.Unknown) {
+		result.MethodAgreement = "no_scaling_detected"
+		return result
+	}
 	if !e.MLEnabled || e.ExplainerRouter == nil {
 		result.MethodAgreement = "ml_disabled"
 		return result
@@ -365,32 +431,30 @@ func (e *Engine) AnalyzeWithML(ctx context.Context, telemetry *types.TelemetryDa
 
 	e.addSubCauseExplanation(ctx, result, ruleResult.RootCause, telemetry, podMetrics)
 
-	mlSucceeded := result.SubCauseConfidence > 0 &&
+	// The explainer answered if it returned a probability, whether or not that
+	// probability cleared the 0.5 "undetermined" cut-off. Combining in both
+	// cases keeps the final score monotonic in the ML confidence: previously a
+	// 0.41 ML result was dropped (final = rule = 0.85) while a 0.71 result
+	// lowered the final score to 0.76.
+	mlResponded := result.SubCauseConfidence > 0 &&
 		result.SubCause != "" &&
-		result.SubCause != "undetermined" &&
 		result.SubCause != "ml_unavailable"
 
-	if mlSucceeded {
+	if mlResponded {
 		result.MLConfidence = result.SubCauseConfidence
 		combined := (result.RuleBasedConfidence * e.RuleWeight) + (result.MLConfidence * e.MLWeight)
-		if combined > 1.0 {
-			combined = 1.0
-		} else if combined < 0.0 {
-			combined = 0.0
-		}
-		result.FinalConfidence = combined
+		result.FinalConfidence = math.Max(0, math.Min(1, combined))
 	}
 
-	if result.RootCause == string(types.Unknown) {
-		result.MethodAgreement = "no_scaling_detected"
-	} else if mlSucceeded {
+	switch {
+	case mlResponded && result.SubCause != "undetermined":
 		result.MethodAgreement = "explainer_success"
-	} else if result.SubCause == "ml_unavailable" {
-		// ML service was unreachable — graceful degradation to rule-based only
-		result.MethodAgreement = "ml_unavailable"
-	} else {
-		// ML responded but confidence was too low to use
+	case mlResponded:
+		// ML answered but below the confidence cut-off
 		result.MethodAgreement = "explainer_fallback"
+	default:
+		// ML service unreachable or failed: rule-based result only
+		result.MethodAgreement = "ml_unavailable"
 	}
 
 	if e.Logger != nil {
@@ -400,6 +464,21 @@ func (e *Engine) AnalyzeWithML(ctx context.Context, telemetry *types.TelemetryDa
 	}
 
 	return result
+}
+
+func (e *Engine) delayBreakdown(r *types.DiagnosticResult) *types.DelayBreakdown {
+	get := func(k string) float64 {
+		v, _ := r.Metrics[k].(float64)
+		return v
+	}
+	return &types.DelayBreakdown{
+		ColdStartSeconds:           get("cold_start_delay_seconds"),
+		SchedulingSeconds:          get("scheduling_delay_seconds"),
+		MetricLagSeconds:           get("metric_lag_seconds"),
+		ColdStartThresholdSeconds:  float64(e.config.ColdStartThresholdSeconds),
+		SchedulingThresholdSeconds: float64(e.config.SchedulingThresholdSeconds),
+		MetricLagThresholdSeconds:  float64(e.config.MetricLagThresholdSeconds),
+	}
 }
 
 // addSubCauseExplanation calls the appropriate explainer and adds sub-cause to result
@@ -415,18 +494,21 @@ func (e *Engine) addSubCauseExplanation(
 	}
 
 	var explainerMetrics map[string]interface{}
+	now := referenceTime(telemetry)
 
 	switch rootCause {
 	case types.ColdStart:
-		if pod := slowestPod(podMetrics, coldStartOf); pod != nil {
-			explainerMetrics = ml.PrepareMetricsForColdStart(pod)
+		pods := scalingPods(podMetrics, now)
+		if pod := slowestPod(pods, func(p *types.K8sMetrics) time.Duration { return coldStartOf(p, now) }); pod != nil {
+			explainerMetrics = ml.PrepareMetricsForColdStart(pod, now)
 		}
 	case types.SchedulingDelay:
-		if pod := slowestPod(podMetrics, schedulingDelayOf); pod != nil {
+		pods := scalingPods(podMetrics, now)
+		if pod := slowestPod(pods, func(p *types.K8sMetrics) time.Duration { return schedulingDelayOf(p, now) }); pod != nil {
 			explainerMetrics = ml.PrepareMetricsForScheduling(pod, telemetry)
 		}
 	case types.MetricPropagationLag:
-		metricLag := e.detectMetricLag(telemetry)
+		metricLag := e.detectMetricLag(telemetry, podMetrics)
 		explainerMetrics = ml.PrepareMetricsForMetricPropagation(telemetry, metricLag.Seconds())
 	default:
 		return
@@ -451,6 +533,7 @@ func (e *Engine) addSubCauseExplanation(
 	result.SubCauseConfidence = subCauseResult.Confidence
 	result.SubCauseProbabilities = subCauseResult.Probabilities
 	result.SubCauseRecommendations = subCauseResult.Recommendations
+	result.SubCauseModelQuality = subCauseResult.ModelQuality
 
 	if subCauseResult.Success {
 		result.SubCauseExplanation = &subCauseResult.Explanation

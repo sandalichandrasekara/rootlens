@@ -1,12 +1,16 @@
 package api
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
-	"math/rand"
+	"math"
 	"net/http"
 	"os"
-	"path/filepath"
+	"strings"
+	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/sandalichandrasekara/rootlens/pkg/collector"
@@ -19,6 +23,16 @@ import (
 	"github.com/sirupsen/logrus"
 )
 
+// Operating modes reported by /api/health.
+const (
+	ModeLive = "live" // RabbitMQ and Kubernetes are both reachable
+	ModeDemo = "demo" // no cluster: RCA runs on clearly labelled simulated timings
+)
+
+// breachMaxAge is how long after the queue drains a breach still counts as the
+// start of the scale-up being diagnosed.
+const breachMaxAge = 5 * time.Minute
+
 // Server holds API dependencies
 type Server struct {
 	store             *storage.Store
@@ -30,6 +44,17 @@ type Server struct {
 	logger            *logrus.Logger
 	podLabelSelector  string // label selector for consumer pods (env: POD_LABEL_SELECTOR)
 	scaledObjectName  string // KEDA ScaledObject name (env: KEDA_SCALED_OBJECT_NAME)
+
+	breach       *rca.BreachTracker
+	pollInterval time.Duration
+	httpClient   *http.Client
+	mlURL        string
+	mlEnabled    bool
+	demoCounter  atomic.Uint64
+
+	thresholdMu        sync.Mutex
+	queueThreshold     int
+	thresholdFetchedAt time.Time
 }
 
 // NewServer creates a new API server
@@ -50,33 +75,26 @@ func NewServer(store *storage.Store, cfg types.Config) (*Server, error) {
 		cfg.RabbitMQ.TLS,
 	)
 
-	homeDir, err := os.UserHomeDir()
-	if err != nil {
-		LogError("get home directory", err)
-		homeDir = "/root"
-	}
-	kubeconfigPath := filepath.Join(homeDir, ".kube", "config")
+	namespace := envOr("K8S_NAMESPACE", "default")
 
-	kedaCollector, err := collector.NewKEDACollector(kubeconfigPath, "default")
+	kedaCollector, err := collector.NewKEDACollector("", namespace)
 	if err != nil {
 		LogWarn("KEDA collector initialization", fmt.Sprintf("not available: %v", err))
+		kedaCollector = nil
 	}
 
-	var k8sCollector *collector.K8sCollector
-	k8sCollector, err = collector.NewK8sCollector(kubeconfigPath, "default")
+	k8sCollector, err := collector.NewK8sCollector("", namespace)
 	if err != nil {
-		LogWarn("K8s collector initialization", fmt.Sprintf("not available (OK for Cloud Run): %v", err))
+		LogWarn("K8s collector initialization", fmt.Sprintf("not available, RCA will run in demo mode: %v", err))
 		k8sCollector = nil
 	}
 
 	rcaEngine := rca.NewEngineWithML(cfg.RCA, cfg.ML, logger)
-
 	if rcaEngine.MLEnabled && rcaEngine.ExplainerRouter != nil {
 		waitForMLService(rcaEngine, logger)
 	}
 
-	var workloadGen *workload.Generator
-	workloadGen, err = workload.NewGenerator(
+	workloadGen, err := workload.NewGenerator(
 		cfg.RabbitMQ.Host,
 		cfg.RabbitMQ.Port,
 		cfg.RabbitMQ.Username,
@@ -86,30 +104,82 @@ func NewServer(store *storage.Store, cfg types.Config) (*Server, error) {
 		cfg.RabbitMQ.TLS,
 	)
 	if err != nil {
-		LogWarn("Workload generator initialization", fmt.Sprintf("RabbitMQ not available (OK for Cloud Run): %v", err))
+		LogWarn("Workload generator initialization", fmt.Sprintf("RabbitMQ not available, workloads will be simulated: %v", err))
 		workloadGen = nil
-	}
-
-	podLabelSelector := os.Getenv("POD_LABEL_SELECTOR")
-	if podLabelSelector == "" {
-		podLabelSelector = "app=consumer"
-	}
-	scaledObjectName := os.Getenv("KEDA_SCALED_OBJECT_NAME")
-	if scaledObjectName == "" {
-		scaledObjectName = "rabbitmq-consumer-scaler"
 	}
 
 	return &Server{
 		store:             store,
 		rabbitMQCollector: rabbitMQCollector,
 		k8sCollector:      k8sCollector,
+		kedaCollector:     kedaCollector,
 		rcaEngine:         rcaEngine,
 		workloadGen:       workloadGen,
-		kedaCollector:     kedaCollector,
 		logger:            logger,
-		podLabelSelector:  podLabelSelector,
-		scaledObjectName:  scaledObjectName,
+		podLabelSelector:  envOr("POD_LABEL_SELECTOR", "app=consumer"),
+		scaledObjectName:  envOr("KEDA_SCALED_OBJECT_NAME", "rabbitmq-consumer-scaler"),
+		breach:            rca.NewBreachTracker(),
+		pollInterval:      time.Duration(config.QueuePollIntervalSeconds()) * time.Second,
+		httpClient:        &http.Client{Timeout: 1500 * time.Millisecond},
+		mlURL:             strings.TrimRight(cfg.ML.ServiceURL, "/"),
+		mlEnabled:         cfg.ML.Enabled,
+		queueThreshold:    config.DefaultQueueThreshold(),
 	}, nil
+}
+
+// Start runs background work until ctx is cancelled: it samples the queue depth
+// so the start of each scale-up (the threshold breach) is known when RCA runs.
+func (s *Server) Start(ctx context.Context) {
+	if s.pollInterval <= 0 {
+		return
+	}
+	go func() {
+		ticker := time.NewTicker(s.pollInterval)
+		defer ticker.Stop()
+		for {
+			s.sampleQueue()
+			select {
+			case <-ctx.Done():
+				return
+			case <-ticker.C:
+			}
+		}
+	}()
+}
+
+var errNoRabbitMQ = errors.New("RabbitMQ collector not configured")
+
+// collectQueue reads queue metrics, or returns an error if RabbitMQ is not
+// configured or not reachable.
+func (s *Server) collectQueue() (*types.RabbitMQMetrics, error) {
+	if s.rabbitMQCollector == nil {
+		return nil, errNoRabbitMQ
+	}
+	return s.rabbitMQCollector.Collect()
+}
+
+func (s *Server) sampleQueue() {
+	m, err := s.collectQueue()
+	if err != nil {
+		return // demo mode: breaches are recorded by the workload handlers
+	}
+	s.breach.Observe(m.MessageCount, s.threshold(), time.Now())
+	metrics.UpdateQueueMetrics(m.MessageCount, m.ConsumerCount)
+}
+
+// threshold returns the KEDA trigger threshold (messages per replica), read
+// from the ScaledObject and cached for a minute, or the configured default.
+func (s *Server) threshold() int {
+	s.thresholdMu.Lock()
+	defer s.thresholdMu.Unlock()
+	if s.kedaCollector != nil && time.Since(s.thresholdFetchedAt) > time.Minute {
+		s.thresholdFetchedAt = time.Now()
+		if k, err := s.kedaCollector.Collect(s.scaledObjectName); err == nil &&
+			k.KEDAConfig != nil && k.KEDAConfig.TriggerThreshold > 0 {
+			s.queueThreshold = k.KEDAConfig.TriggerThreshold
+		}
+	}
+	return s.queueThreshold
 }
 
 // waitForMLService polls the ML health endpoint until it reports ready or the
@@ -143,257 +213,232 @@ func waitForMLService(engine *rca.Engine, logger *logrus.Logger) {
 
 // HandleGetMetrics returns current system metrics
 func (s *Server) HandleGetMetrics(w http.ResponseWriter, r *http.Request) {
-	rabbitMetrics, err := s.rabbitMQCollector.Collect()
+	rabbitMetrics, err := s.collectQueue()
 	if err != nil {
-		LogWarn("collect RabbitMQ metrics", fmt.Sprintf("RabbitMQ unavailable: %v", err))
-		cachedMetrics := s.store.GetMetrics()
-		if cachedMetrics != nil {
-			if err := json.NewEncoder(w).Encode(cachedMetrics); err != nil {
-				LogError("encode cached metrics response", err)
+		snapshot := s.store.GetMetrics()
+		if snapshot == nil {
+			snapshot = &storage.MetricsSnapshot{
+				Timestamp:             time.Now(),
+				DataSource:            types.DataSourceSimulated,
+				DesiredReplicasSource: "estimate",
+				QueueThreshold:        s.threshold(),
 			}
-			return
 		}
-		syntheticMetrics := &storage.MetricsSnapshot{
-			Timestamp:       time.Now(),
-			QueueDepth:      0,
-			ConsumerCount:   0,
-			PodCount:        0,
-			DesiredReplicas: 1,
-			MessageRate:     0,
-		}
-		if err := json.NewEncoder(w).Encode(syntheticMetrics); err != nil {
-			LogError("encode synthetic metrics response", err)
-		}
+		writeJSON(w, http.StatusOK, snapshot)
 		return
 	}
 
-	var podMetrics []types.K8sMetrics
-	podCount := 1
-	if s.k8sCollector != nil {
-		var errK8s error
-		podMetrics, errK8s = s.k8sCollector.CollectPodMetrics(s.podLabelSelector)
-		if errK8s != nil {
-			LogWarn("collect pod metrics", fmt.Sprintf("K8s unavailable: %v", errK8s))
-			cachedMetrics := s.store.GetMetrics()
-			if cachedMetrics != nil {
-				podCount = cachedMetrics.PodCount
-			} else {
-				podCount = 1
-			}
-		} else {
-			podCount = len(podMetrics)
-		}
-	}
+	threshold := s.threshold()
+	s.breach.Observe(rabbitMetrics.MessageCount, threshold, time.Now())
 
 	snapshot := &storage.MetricsSnapshot{
-		Timestamp:       rabbitMetrics.Timestamp,
-		QueueDepth:      rabbitMetrics.MessageCount,
-		ConsumerCount:   rabbitMetrics.ConsumerCount,
-		PodCount:        podCount,
-		DesiredReplicas: calculateDesiredReplicas(rabbitMetrics.MessageCount),
-		MessageRate:     rabbitMetrics.MessageRate,
+		Timestamp:             rabbitMetrics.Timestamp,
+		QueueDepth:            rabbitMetrics.MessageCount,
+		ConsumerCount:         rabbitMetrics.ConsumerCount,
+		MessageRate:           rabbitMetrics.MessageRate,
+		DesiredReplicas:       calculateDesiredReplicas(rabbitMetrics.MessageCount, threshold),
+		DesiredReplicasSource: "estimate",
+		DataSource:            types.DataSourceSimulated,
+		QueueThreshold:        threshold,
+	}
+
+	if s.k8sCollector != nil {
+		pods, err := s.k8sCollector.CollectPodMetrics(s.podLabelSelector)
+		if err != nil {
+			LogWarn("collect pod metrics", fmt.Sprintf("K8s unavailable: %v", err))
+		} else {
+			snapshot.DataSource = types.DataSourceLive
+			snapshot.PodCount = len(pods)
+			snapshot.ReadyPodCount = countReady(pods)
+		}
+	}
+	if s.kedaCollector != nil {
+		if k, err := s.kedaCollector.Collect(s.scaledObjectName); err == nil {
+			snapshot.DesiredReplicas = k.DesiredReplicas
+			snapshot.DesiredReplicasSource = "keda"
+			metrics.UpdateKEDAMetrics(k.DesiredReplicas, k.CurrentReplicas)
+		}
 	}
 
 	s.store.UpdateMetrics(snapshot)
 	metrics.UpdateQueueMetrics(rabbitMetrics.MessageCount, rabbitMetrics.ConsumerCount)
-
-	if err := json.NewEncoder(w).Encode(snapshot); err != nil {
-		LogError("encode metrics response", err)
-	}
+	writeJSON(w, http.StatusOK, snapshot)
 }
 
 // HandleGetLatestRCA returns the most recent RCA result
 func (s *Server) HandleGetLatestRCA(w http.ResponseWriter, r *http.Request) {
 	result := s.store.GetLatestRCA()
 	if result == nil {
-		if err := json.NewEncoder(w).Encode(map[string]string{"message": "no RCA results available"}); err != nil {
-			LogError("encode no RCA results response", err)
-		}
+		WriteError(w, http.StatusNotFound, "NOT_FOUND", "no RCA results available", nil)
 		return
 	}
-
-	if err := json.NewEncoder(w).Encode(result); err != nil {
-		LogError("encode RCA result response", err)
-	}
+	writeJSON(w, http.StatusOK, result)
 }
 
-// HandleGetRCAHistory returns all RCA results
+// HandleGetRCAHistory returns all RCA results, oldest first
 func (s *Server) HandleGetRCAHistory(w http.ResponseWriter, r *http.Request) {
-	history := s.store.GetRCAHistory()
-	if err := json.NewEncoder(w).Encode(history); err != nil {
-		LogError("encode RCA history response", err)
-	}
+	writeJSON(w, http.StatusOK, s.store.GetRCAHistory())
 }
 
 // HandleClearRCAHistory deletes all stored RCA results
 func (s *Server) HandleClearRCAHistory(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodDelete {
-		WriteError(w, http.StatusMethodNotAllowed, "METHOD_NOT_ALLOWED", "Use DELETE", nil)
-		return
-	}
 	s.store.ClearRCAHistory()
-	json.NewEncoder(w).Encode(map[string]string{"status": "cleared"})
+	writeJSON(w, http.StatusOK, map[string]string{"status": "cleared"})
 }
 
 // HandleGetRCAStats returns RCA statistics
 func (s *Server) HandleGetRCAStats(w http.ResponseWriter, r *http.Request) {
-	stats := s.store.GetRCAStats()
-	if err := json.NewEncoder(w).Encode(stats); err != nil {
-		LogError("encode RCA stats response", err)
-	}
+	writeJSON(w, http.StatusOK, s.store.GetRCAStats())
 }
 
-// HandleRunRCA performs RCA analysis with ML enhancement
+// HandleRunRCA collects live telemetry and runs the hybrid analysis. Without a
+// cluster connection it runs on a simulated scale-up and marks the result
+// data_source="simulated".
 func (s *Server) HandleRunRCA(w http.ResponseWriter, r *http.Request) {
-	var rabbitMetrics *types.RabbitMQMetrics
-	var err error
+	rabbitMetrics, rabbitErr := s.collectQueue()
 
-	if s.rabbitMQCollector != nil {
-		rabbitMetrics, err = s.rabbitMQCollector.Collect()
-	}
-
-	// Cloud Run mode: use metrics from store (populated by workload generation)
-	if s.rabbitMQCollector == nil || err != nil {
-		cachedMetrics := s.store.GetMetrics()
-		if cachedMetrics == nil || cachedMetrics.QueueDepth == 0 {
-			WriteError(w, http.StatusBadRequest, "NO_WORKLOAD",
-				"No active workload detected. Generate a workload first, then run RCA.", nil)
-			return
-		}
-
-		now := time.Now()
-		queueDepth := cachedMetrics.QueueDepth
-		desiredReplicas := cachedMetrics.DesiredReplicas
-
-		// Pick a random delay scenario to produce varied root causes
-		scenarios := []struct {
-			coldStartMs  int
-			schedulingMs int
-			metricLagMs  int
-		}{
-			{35000, 5000, 20000}, // Cold Start dominant
-			{8000, 15000, 20000}, // Scheduling dominant
-			{8000, 5000, 50000},  // Metric Lag dominant
-		}
-		sc := scenarios[rand.Intn(len(scenarios))]
-
-		podMetrics := []types.K8sMetrics{
-			{
-				PodName: fmt.Sprintf("consumer-%d", now.UnixMilli()%10000),
-				Phase:   "Running",
-				// created -> scheduled is scheduling delay; scheduled -> ready is cold start
-				CreatedTime:        timePtr(now.Add(-time.Duration(sc.coldStartMs+sc.schedulingMs) * time.Millisecond)),
-				ScheduledTime:      timePtr(now.Add(-time.Duration(sc.coldStartMs) * time.Millisecond)),
-				ContainerStartTime: timePtr(now.Add(-time.Duration(sc.coldStartMs/4) * time.Millisecond)),
-				ReadyTime:          timePtr(now),
-				NodeName:           "gke-node-1",
-			},
-		}
-
-		telemetry := &types.TelemetryData{
-			Timestamp: now,
-			RabbitMQMetrics: types.RabbitMQMetrics{
-				QueueName:     "rootlens-queue",
-				MessageCount:  queueDepth,
-				MessageRate:   cachedMetrics.MessageRate,
-				ConsumerCount: cachedMetrics.ConsumerCount,
-				Timestamp:     now,
-			},
-			KEDAMetrics: types.KEDAMetrics{
-				CurrentReplicas:  1,
-				DesiredReplicas:  desiredReplicas,
-				LastScalingEvent: now.Add(-time.Duration(sc.metricLagMs) * time.Millisecond),
-				IsFromKEDA:       false,
-			},
-		}
-
-		rcaStart := time.Now()
-		enhancedResult := s.rcaEngine.AnalyzeWithML(r.Context(), telemetry, podMetrics)
-		rcaDuration := time.Since(rcaStart).Seconds()
-
-		timestamp := time.Now()
-		enhancedResult.Timestamp = timestamp.Format(time.RFC3339)
-		enhancedResult.DetectedAt = timestamp.Format(time.RFC3339)
-		enhancedResult.Round()
-
-		metrics.RecordRCAAnalysis(enhancedResult.RootCause, enhancedResult.MethodAgreement, enhancedResult.FinalConfidence, rcaDuration)
-		metrics.RecordRootCause(enhancedResult.RootCause, enhancedResult.SubCause)
-
-		s.store.AddRCAResult(*enhancedResult)
-
-		w.Header().Set("Content-Type", "application/json")
-		if err := json.NewEncoder(w).Encode(enhancedResult); err != nil {
-			LogError("encode simulated RCA response", err)
-		}
+	if s.k8sCollector == nil || rabbitErr != nil {
+		s.runSimulatedRCA(w, r, rabbitMetrics)
 		return
 	}
 
-	var podMetrics []types.K8sMetrics
-	if s.k8sCollector != nil {
-		podMetrics, err = s.k8sCollector.CollectPodMetrics(s.podLabelSelector)
-		if err != nil {
-			LogWarn("collect pod metrics", fmt.Sprintf("K8s unavailable, using simulated: %v", err))
-			podMetrics = simulatePodMetrics(rabbitMetrics.MessageCount, rabbitMetrics.MessageRate)
-		}
-	} else {
-		podMetrics = simulatePodMetrics(rabbitMetrics.MessageCount, rabbitMetrics.MessageRate)
+	podMetrics, err := s.k8sCollector.CollectPodMetrics(s.podLabelSelector)
+	if err != nil {
+		WriteError(w, http.StatusServiceUnavailable, "K8S_UNAVAILABLE",
+			"Could not read consumer pods from Kubernetes", map[string]interface{}{"error": err.Error()})
+		return
 	}
 
-	var kedaMetrics *types.KEDAMetrics
-	if s.kedaCollector != nil {
-		kedaMetrics, err = s.kedaCollector.Collect(s.scaledObjectName)
-		if err != nil {
-			kedaMetrics = &types.KEDAMetrics{
-				CurrentReplicas:  len(podMetrics),
-				DesiredReplicas:  calculateDesiredReplicas(rabbitMetrics.MessageCount),
-				LastScalingEvent: findEarliestScheduledTime(podMetrics),
-				IsFromKEDA:       false,
-			}
-		} else {
-			kedaMetrics.IsFromKEDA = true
-		}
-	} else {
-		kedaMetrics = &types.KEDAMetrics{
-			CurrentReplicas:  len(podMetrics),
-			DesiredReplicas:  calculateDesiredReplicas(rabbitMetrics.MessageCount),
-			LastScalingEvent: findEarliestScheduledTime(podMetrics),
-			IsFromKEDA:       false,
-		}
-	}
+	threshold := s.threshold()
+	now := time.Now()
+	s.breach.Observe(rabbitMetrics.MessageCount, threshold, now)
 
+	kedaMetrics := s.collectKEDA(podMetrics, rabbitMetrics.MessageCount, threshold)
 	telemetry := &types.TelemetryData{
-		Timestamp:       rabbitMetrics.Timestamp,
+		Timestamp:       now,
 		RabbitMQMetrics: *rabbitMetrics,
 		KEDAMetrics:     *kedaMetrics,
+		QueueBreachTime: s.breach.BreachTime(now, breachMaxAge),
 	}
 
 	metrics.UpdateQueueMetrics(rabbitMetrics.MessageCount, rabbitMetrics.ConsumerCount)
 	metrics.UpdateKEDAMetrics(kedaMetrics.DesiredReplicas, kedaMetrics.CurrentReplicas)
 
-	rcaStart := time.Now()
-	enhancedResult := s.rcaEngine.AnalyzeWithML(r.Context(), telemetry, podMetrics)
-	rcaDuration := time.Since(rcaStart).Seconds()
+	s.analyzeAndRespond(w, r, telemetry, podMetrics, types.DataSourceLive)
+}
 
-	now := time.Now()
-	enhancedResult.Timestamp = now.Format(time.RFC3339)
-	enhancedResult.DetectedAt = now.Format(time.RFC3339)
+func (s *Server) collectKEDA(pods []types.K8sMetrics, queueDepth, threshold int) *types.KEDAMetrics {
+	if s.kedaCollector != nil {
+		if k, err := s.kedaCollector.Collect(s.scaledObjectName); err == nil {
+			k.IsFromKEDA = true
+			return k
+		}
+	}
+	// Without KEDA, estimate desired replicas the way the HPA computes them.
+	// LastScalingEvent stays zero: it is unknown, and must not be guessed.
+	return &types.KEDAMetrics{
+		CurrentReplicas: countReady(pods),
+		DesiredReplicas: calculateDesiredReplicas(queueDepth, threshold),
+		IsFromKEDA:      false,
+	}
+}
 
-	enhancedResult.Round()
+// demoScenarios are the simulated scale-ups used when no cluster is connected.
+// They rotate in order so repeated runs are reproducible, and each one has a
+// different dominant delay.
+var demoScenarios = []struct {
+	coldStartMs, schedulingMs, metricLagMs int
+}{
+	{35000, 5000, 20000}, // cold start dominant
+	{8000, 15000, 10000}, // scheduling dominant
+	{8000, 5000, 50000},  // metric propagation lag dominant
+}
 
-	metrics.RecordRCAAnalysis(enhancedResult.RootCause, enhancedResult.MethodAgreement, enhancedResult.FinalConfidence, rcaDuration)
-	metrics.RecordRootCause(enhancedResult.RootCause, enhancedResult.SubCause)
-	if enhancedResult.MethodAgreement == "explainer_success" {
+func (s *Server) runSimulatedRCA(w http.ResponseWriter, r *http.Request, rabbitMetrics *types.RabbitMQMetrics) {
+	queueDepth, messageRate := 0, 0.0
+	if rabbitMetrics != nil {
+		queueDepth, messageRate = rabbitMetrics.MessageCount, rabbitMetrics.MessageRate
+	} else if cached := s.store.GetMetrics(); cached != nil {
+		queueDepth, messageRate = cached.QueueDepth, cached.MessageRate
+	}
+	if queueDepth == 0 {
+		WriteError(w, http.StatusBadRequest, "NO_WORKLOAD",
+			"No active workload detected. Generate a workload first, then run RCA.", nil)
+		return
+	}
+
+	sc := demoScenarios[(s.demoCounter.Add(1)-1)%uint64(len(demoScenarios))]
+	telemetry, pods := syntheticScaleUp(time.Now(), sc.coldStartMs, sc.schedulingMs, sc.metricLagMs,
+		queueDepth, messageRate, 1, calculateDesiredReplicas(queueDepth, s.threshold()))
+	s.analyzeAndRespond(w, r, telemetry, pods, types.DataSourceSimulated)
+}
+
+// syntheticScaleUp builds a consistent timeline ending at now:
+//
+//	queue breach --metricLag--> pod created --scheduling--> scheduled --coldStart--> ready
+//
+// It is used by demo mode and by /api/rca/test.
+func syntheticScaleUp(now time.Time, coldStartMs, schedulingMs, metricLagMs, queueDepth int,
+	messageRate float64, currentReplicas, desiredReplicas int) (*types.TelemetryData, []types.K8sMetrics) {
+
+	ms := func(v int) time.Duration { return time.Duration(v) * time.Millisecond }
+	ready := now
+	scheduled := ready.Add(-ms(coldStartMs))
+	created := scheduled.Add(-ms(schedulingMs))
+	breach := created.Add(-ms(metricLagMs))
+	containerStart := scheduled.Add(ms(coldStartMs * 3 / 4)) // image pull takes most of a cold start
+
+	pods := []types.K8sMetrics{{
+		PodName:            fmt.Sprintf("consumer-%d", now.UnixMilli()%100000),
+		Phase:              "Running",
+		NodeName:           "simulated-node",
+		CreatedTime:        &created,
+		ScheduledTime:      &scheduled,
+		ContainerStartTime: &containerStart,
+		ReadyTime:          &ready,
+	}}
+	telemetry := &types.TelemetryData{
+		Timestamp: now,
+		RabbitMQMetrics: types.RabbitMQMetrics{
+			QueueName:    "simulated",
+			MessageCount: queueDepth,
+			MessageRate:  messageRate,
+			Timestamp:    now,
+		},
+		KEDAMetrics: types.KEDAMetrics{
+			CurrentReplicas:  currentReplicas,
+			DesiredReplicas:  desiredReplicas,
+			LastScalingEvent: created,
+		},
+		QueueBreachTime: breach,
+	}
+	return telemetry, pods
+}
+
+func (s *Server) analyzeAndRespond(w http.ResponseWriter, r *http.Request,
+	telemetry *types.TelemetryData, pods []types.K8sMetrics, source string) {
+
+	start := time.Now()
+	result := s.rcaEngine.AnalyzeWithML(r.Context(), telemetry, pods)
+	duration := time.Since(start).Seconds()
+
+	now := time.Now().Format(time.RFC3339)
+	result.Timestamp = now
+	result.DetectedAt = now
+	result.DataSource = source
+	result.Round()
+
+	metrics.RecordRCAAnalysis(result.RootCause, result.MethodAgreement, result.FinalConfidence, duration)
+	metrics.RecordRootCause(result.RootCause, result.SubCause)
+	switch result.MethodAgreement {
+	case "explainer_success", "explainer_fallback":
 		metrics.MLServiceAvailable.Set(1)
-	} else if enhancedResult.MethodAgreement == "ml_unavailable" {
+	case "ml_unavailable":
 		metrics.MLServiceAvailable.Set(0)
 	}
 
-	s.store.AddRCAResult(*enhancedResult)
-
-	w.Header().Set("Content-Type", "application/json")
-	if err := json.NewEncoder(w).Encode(enhancedResult); err != nil {
-		LogError("encode enhanced RCA response", err)
-	}
+	s.store.AddRCAResult(*result)
+	writeJSON(w, http.StatusOK, result)
 }
 
 // WorkloadRequest represents workload generation request
@@ -403,7 +448,12 @@ type WorkloadRequest struct {
 	Mode  string `json:"mode"`
 }
 
-// HandleGenerateWorkload generates synthetic workload
+// sustainedRate is the publish rate for mode=sustained, in messages per second.
+const sustainedRate = 100
+
+// HandleGenerateWorkload publishes messages to the queue. A spike is published
+// before responding; a sustained workload runs in the background at
+// sustainedRate and the handler returns 202 Accepted.
 func (s *Server) HandleGenerateWorkload(w http.ResponseWriter, r *http.Request) {
 	r.Body = http.MaxBytesReader(w, r.Body, 1<<16)
 	var req WorkloadRequest
@@ -413,98 +463,77 @@ func (s *Server) HandleGenerateWorkload(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 
-	validationErrors := ValidateWorkloadRequest(&req)
-	if len(validationErrors) > 0 {
-		w.Header().Set("Content-Type", "application/json")
-		w.WriteHeader(http.StatusBadRequest)
-		response := map[string]interface{}{
-			"error":   "VALIDATION_ERROR",
-			"message": "Invalid request parameters",
-			"errors":  validationErrors,
-		}
-		if err := json.NewEncoder(w).Encode(response); err != nil {
-			LogError("encode validation error response", err)
-		}
-		return
-	}
-
-	if req.Count == 0 {
-		req.Count = 500
-	}
-	if req.Size == 0 {
-		req.Size = 1024
-	}
 	if req.Mode == "" {
 		req.Mode = "spike"
 	}
-
-	if s.workloadGen == nil {
-		// Cloud Run mode: simulate workload by updating metrics store
-		// Queue depth increases, but RCA is NOT run until user clicks "Run RCA Now"
-		now := time.Now()
-		existing := s.store.GetMetrics()
-		currentDepth := 0
-		if existing != nil {
-			currentDepth = existing.QueueDepth
-		}
-		newDepth := currentDepth + req.Count
-		desiredReplicas := calculateDesiredReplicas(newDepth)
-
-		s.store.UpdateMetrics(&storage.MetricsSnapshot{
-			Timestamp:       now,
-			QueueDepth:      newDepth,
-			ConsumerCount:   desiredReplicas,
-			PodCount:        1,
-			DesiredReplicas: desiredReplicas,
-			MessageRate:     float64(req.Count) / 5.0,
-		})
-		metrics.UpdateQueueMetrics(newDepth, desiredReplicas)
-
-		w.Header().Set("Content-Type", "application/json")
-		if err := json.NewEncoder(w).Encode(map[string]string{
-			"message": fmt.Sprintf("Generated %d messages successfully", req.Count),
-		}); err != nil {
-			LogError("encode simulated workload response", err)
-		}
+	if validationErrors := ValidateWorkloadRequest(&req); len(validationErrors) > 0 {
+		writeValidationErrors(w, "Invalid request parameters", validationErrors)
 		return
 	}
 
-	var err error
-	if req.Mode == "spike" {
-		err = s.workloadGen.GenerateSpike(req.Count, req.Size)
-	} else {
-		err = s.workloadGen.GenerateSustained(100, 60, req.Size)
+	if s.workloadGen == nil {
+		// Demo mode: track a simulated queue depth so RCA has a workload.
+		now := time.Now()
+		depth := req.Count
+		if existing := s.store.GetMetrics(); existing != nil {
+			depth += existing.QueueDepth
+		}
+		threshold := s.threshold()
+		s.breach.Observe(depth, threshold, now)
+		s.store.UpdateMetrics(&storage.MetricsSnapshot{
+			Timestamp:             now,
+			QueueDepth:            depth,
+			DesiredReplicas:       calculateDesiredReplicas(depth, threshold),
+			DesiredReplicasSource: "estimate",
+			DataSource:            types.DataSourceSimulated,
+			QueueThreshold:        threshold,
+		})
+		metrics.UpdateQueueMetrics(depth, 0)
+		writeJSON(w, http.StatusOK, map[string]interface{}{
+			"message":     fmt.Sprintf("Simulated %d messages (demo mode, no RabbitMQ connected)", req.Count),
+			"data_source": types.DataSourceSimulated,
+		})
+		return
 	}
 
-	if err != nil {
+	if req.Mode == "sustained" {
+		duration := int(math.Ceil(float64(req.Count) / sustainedRate))
+		go func() {
+			if err := s.workloadGen.GenerateSustained(sustainedRate, duration, req.Size); err != nil {
+				LogError("sustained workload", err)
+			}
+		}()
+		writeJSON(w, http.StatusAccepted, map[string]interface{}{
+			"message":     fmt.Sprintf("Publishing %d messages at %d msg/s over %ds", req.Count, sustainedRate, duration),
+			"data_source": types.DataSourceLive,
+		})
+		return
+	}
+
+	if err := s.workloadGen.GenerateSpike(req.Count, req.Size); err != nil {
 		WriteInternalError(w, "generate workload", err)
 		return
 	}
-
-	if err := json.NewEncoder(w).Encode(map[string]string{
-		"message": fmt.Sprintf("Generated %d messages successfully", req.Count),
-	}); err != nil {
-		LogError("encode workload generation response", err)
-	}
+	writeJSON(w, http.StatusOK, map[string]interface{}{
+		"message":     fmt.Sprintf("Published %d messages", req.Count),
+		"data_source": types.DataSourceLive,
+	})
 }
 
 // HandlePurgeQueue purges the RabbitMQ queue
 func (s *Server) HandlePurgeQueue(w http.ResponseWriter, r *http.Request) {
 	if s.workloadGen == nil {
-		// Cloud Run mode: reset simulated queue depth to zero
+		now := time.Now()
+		threshold := s.threshold()
+		s.breach.Observe(0, threshold, now)
 		s.store.UpdateMetrics(&storage.MetricsSnapshot{
-			Timestamp:       time.Now(),
-			QueueDepth:      0,
-			ConsumerCount:   0,
-			PodCount:        1,
-			DesiredReplicas: 1,
-			MessageRate:     0,
+			Timestamp:             now,
+			DataSource:            types.DataSourceSimulated,
+			DesiredReplicasSource: "estimate",
+			QueueThreshold:        threshold,
 		})
 		metrics.UpdateQueueMetrics(0, 0)
-		w.Header().Set("Content-Type", "application/json")
-		if err := json.NewEncoder(w).Encode(map[string]string{"message": "Queue purged successfully"}); err != nil {
-			LogError("encode simulated purge response", err)
-		}
+		writeJSON(w, http.StatusOK, map[string]string{"message": "Simulated queue cleared (demo mode)"})
 		return
 	}
 
@@ -512,121 +541,80 @@ func (s *Server) HandlePurgeQueue(w http.ResponseWriter, r *http.Request) {
 		WriteInternalError(w, "purge queue", err)
 		return
 	}
-
-	if err := json.NewEncoder(w).Encode(map[string]string{"message": "Queue purged successfully"}); err != nil {
-		LogError("encode purge queue response", err)
-	}
+	writeJSON(w, http.StatusOK, map[string]string{"message": "Queue purged"})
 }
 
-func calculateDesiredReplicas(queueDepth int) int {
-	replicas := queueDepth / config.MessagesPerPod
+// calculateDesiredReplicas estimates replicas the way the HPA does for a KEDA
+// QueueLength trigger: ceil(queueDepth / threshold), between 1 and MaxReplicas.
+func calculateDesiredReplicas(queueDepth, threshold int) int {
+	if threshold <= 0 {
+		threshold = config.DefaultQueueThreshold()
+	}
+	replicas := int(math.Ceil(float64(queueDepth) / float64(threshold)))
 	if replicas < 1 {
 		replicas = 1
 	}
-	if replicas > 10 {
-		replicas = 10
+	if replicas > config.MaxReplicas {
+		replicas = config.MaxReplicas
 	}
 	return replicas
 }
 
-// HandleHealthCheck returns server health status
+func countReady(pods []types.K8sMetrics) int {
+	n := 0
+	for _, p := range pods {
+		if p.ReadyTime != nil {
+			n++
+		}
+	}
+	return n
+}
+
+// HandleHealthCheck reports the reachability of each dependency and whether
+// RCA runs on live or simulated data. The status is "healthy" when the API is
+// serving; "degraded" when it can only run in demo mode or without ML.
 func (s *Server) HandleHealthCheck(w http.ResponseWriter, r *http.Request) {
-	rabbitConnected := false
-	if s.rabbitMQCollector != nil {
-		_, err := s.rabbitMQCollector.Collect()
-		rabbitConnected = err == nil
+	_, rabbitErr := s.collectQueue()
+	rabbitConnected := rabbitErr == nil
+	k8sConnected := false
+	if s.k8sCollector != nil {
+		ctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
+		k8sConnected = s.k8sCollector.Ping(ctx) == nil
+		cancel()
+	}
+	kedaConnected := k8sConnected && s.kedaCollector != nil
+	mlAvailable := s.mlEnabled && s.mlHealthy(r.Context())
+
+	mode := ModeDemo
+	if rabbitConnected && k8sConnected {
+		mode = ModeLive
+	}
+	status := "healthy"
+	if mode == ModeDemo || (s.mlEnabled && !mlAvailable) {
+		status = "degraded"
 	}
 
-	mlAvailable := s.rcaEngine != nil && s.rcaEngine.MLEnabled
-
-	resp := map[string]interface{}{
-		"status": "healthy",
-		"rabbitmq": map[string]bool{
-			"connected": rabbitConnected,
-		},
-		"ml_service": map[string]bool{
-			"available": mlAvailable,
-		},
-	}
-	if err := json.NewEncoder(w).Encode(resp); err != nil {
-		LogError("encode health check response", err)
-	}
+	writeJSON(w, http.StatusOK, map[string]interface{}{
+		"status":     status,
+		"mode":       mode,
+		"rabbitmq":   map[string]bool{"connected": rabbitConnected},
+		"kubernetes": map[string]bool{"connected": k8sConnected},
+		"keda":       map[string]bool{"connected": kedaConnected},
+		"ml_service": map[string]bool{"enabled": s.mlEnabled, "available": mlAvailable},
+	})
 }
 
-// findEarliestScheduledTime returns the earliest pod scheduled time
-func findEarliestScheduledTime(podMetrics []types.K8sMetrics) time.Time {
-	var earliest time.Time
-	for _, pod := range podMetrics {
-		if pod.ScheduledTime != nil {
-			if earliest.IsZero() || pod.ScheduledTime.Before(earliest) {
-				earliest = *pod.ScheduledTime
-			}
-		}
+func (s *Server) mlHealthy(ctx context.Context) bool {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, s.mlURL+"/health", nil)
+	if err != nil {
+		return false
 	}
-	return earliest
-}
-
-// simulatePodMetrics generates realistic pod metrics for Cloud Run mode
-// Simulates KEDA autoscaling behavior based on queue depth
-func simulatePodMetrics(queueDepth int, messageRate float64) []types.K8sMetrics {
-	now := time.Now()
-	desiredReplicas := calculateDesiredReplicas(queueDepth)
-
-	var podMetrics []types.K8sMetrics
-
-	isScalingUp := queueDepth > 100 && messageRate > 10
-
-	for i := 0; i < desiredReplicas; i++ {
-		podName := fmt.Sprintf("consumer-pod-%d", i+1)
-
-		var scheduledTime, containerStartTime, readyTime *time.Time
-		var phase string
-
-		if i == 0 {
-			st := now.Add(-5 * time.Minute)
-			ct := st.Add(500 * time.Millisecond)
-			rt := ct.Add(1 * time.Second)
-			scheduledTime = &st
-			containerStartTime = &ct
-			readyTime = &rt
-			phase = "Running"
-		} else if isScalingUp && i >= desiredReplicas-2 {
-			coldStartMs := 2000 + (i * 500)
-			schedulingMs := 500 + (i * 300)
-
-			st := now.Add(-time.Duration(coldStartMs+schedulingMs) * time.Millisecond)
-			ct := now.Add(-time.Duration(coldStartMs) * time.Millisecond)
-			scheduledTime = &st
-			containerStartTime = &ct
-
-			if coldStartMs > 3000 {
-				phase = "Pending"
-			} else {
-				rt := now.Add(-500 * time.Millisecond)
-				readyTime = &rt
-				phase = "Running"
-			}
-		} else {
-			st := now.Add(-time.Duration(3-i) * time.Minute)
-			ct := st.Add(800 * time.Millisecond)
-			rt := ct.Add(1200 * time.Millisecond)
-			scheduledTime = &st
-			containerStartTime = &ct
-			readyTime = &rt
-			phase = "Running"
-		}
-
-		podMetrics = append(podMetrics, types.K8sMetrics{
-			PodName:            podName,
-			Phase:              phase,
-			ScheduledTime:      scheduledTime,
-			ContainerStartTime: containerStartTime,
-			ReadyTime:          readyTime,
-			NodeName:           "cloudrun-simulated-node",
-		})
+	resp, err := s.httpClient.Do(req)
+	if err != nil {
+		return false
 	}
-
-	return podMetrics
+	resp.Body.Close()
+	return resp.StatusCode == http.StatusOK
 }
 
 // TestRCARequest for injecting synthetic test data
@@ -641,7 +629,8 @@ type TestRCARequest struct {
 	MetricLagMs       int `json:"metric_lag_ms"`
 }
 
-// HandleTestRCA runs RCA with injected synthetic data and ML enhancement
+// HandleTestRCA runs RCA on a caller-supplied scale-up timeline. Results are
+// marked data_source="synthetic".
 func (s *Server) HandleTestRCA(w http.ResponseWriter, r *http.Request) {
 	r.Body = http.MaxBytesReader(w, r.Body, 1<<16)
 	var req TestRCARequest
@@ -651,77 +640,40 @@ func (s *Server) HandleTestRCA(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	validationErrors := ValidateTestRCARequest(&req)
-	if len(validationErrors) > 0 {
-		w.Header().Set("Content-Type", "application/json")
-		w.WriteHeader(http.StatusBadRequest)
-		response := map[string]interface{}{
-			"error":   "VALIDATION_ERROR",
-			"message": "Invalid test RCA parameters",
-			"errors":  validationErrors,
-		}
-		if err := json.NewEncoder(w).Encode(response); err != nil {
-			LogError("encode test RCA validation error response", err)
-		}
+	if validationErrors := ValidateTestRCARequest(&req); len(validationErrors) > 0 {
+		writeValidationErrors(w, "Invalid test RCA parameters", validationErrors)
 		return
 	}
 
-	now := time.Now()
+	telemetry, pods := syntheticScaleUp(time.Now(), req.ColdStartDelayMs, req.SchedulingDelayMs, req.MetricLagMs,
+		req.QueueDepth, float64(req.MessageRate), req.CurrentReplicas, req.DesiredReplicas)
+	telemetry.RabbitMQMetrics.QueueName = "test-queue"
+	telemetry.RabbitMQMetrics.ConsumerCount = req.ConsumerCount
+	pods[0].PodName = "synthetic-pod-1"
+	pods[0].NodeName = "synthetic-node"
 
-	podMetrics := []types.K8sMetrics{
-		{
-			PodName:            "synthetic-pod-1",
-			Phase:              "Running",
-			ScheduledTime:      timePtr(now.Add(-time.Duration(req.ColdStartDelayMs+req.SchedulingDelayMs) * time.Millisecond)),
-			ContainerStartTime: timePtr(now.Add(-time.Duration(req.ColdStartDelayMs) * time.Millisecond)),
-			ReadyTime:          timePtr(now),
-			NodeName:           "synthetic-node",
-		},
-	}
+	s.analyzeAndRespond(w, r, telemetry, pods, types.DataSourceSynthetic)
+}
 
-	telemetry := &types.TelemetryData{
-		Timestamp: now,
-		RabbitMQMetrics: types.RabbitMQMetrics{
-			QueueName:     "test-queue",
-			MessageCount:  req.QueueDepth,
-			MessageRate:   float64(req.MessageRate),
-			ConsumerCount: req.ConsumerCount,
-			Timestamp:     now,
-		},
-		KEDAMetrics: types.KEDAMetrics{
-			CurrentReplicas:  req.CurrentReplicas,
-			DesiredReplicas:  req.DesiredReplicas,
-			LastScalingEvent: now.Add(-time.Duration(req.MetricLagMs) * time.Millisecond),
-			IsFromKEDA:       false,
-		},
-	}
-
-	rcaStart := time.Now()
-	enhancedResult := s.rcaEngine.AnalyzeWithML(r.Context(), telemetry, podMetrics)
-	rcaDuration := time.Since(rcaStart).Seconds()
-
-	timestamp := time.Now()
-	enhancedResult.Timestamp = timestamp.Format(time.RFC3339)
-	enhancedResult.DetectedAt = timestamp.Format(time.RFC3339)
-
-	enhancedResult.Round()
-
-	metrics.RecordRCAAnalysis(enhancedResult.RootCause, enhancedResult.MethodAgreement, enhancedResult.FinalConfidence, rcaDuration)
-	metrics.RecordRootCause(enhancedResult.RootCause, enhancedResult.SubCause)
-	if enhancedResult.MethodAgreement == "explainer_success" {
-		metrics.MLServiceAvailable.Set(1)
-	} else if enhancedResult.MethodAgreement == "ml_unavailable" {
-		metrics.MLServiceAvailable.Set(0)
-	}
-
-	s.store.AddRCAResult(*enhancedResult)
-
+func writeJSON(w http.ResponseWriter, status int, v interface{}) {
 	w.Header().Set("Content-Type", "application/json")
-	if err := json.NewEncoder(w).Encode(enhancedResult); err != nil {
-		LogError("encode test RCA response", err)
+	w.WriteHeader(status)
+	if err := json.NewEncoder(w).Encode(v); err != nil {
+		LogError("encode response", err)
 	}
 }
 
-func timePtr(t time.Time) *time.Time {
-	return &t
+func writeValidationErrors(w http.ResponseWriter, message string, errs []ValidationError) {
+	writeJSON(w, http.StatusBadRequest, map[string]interface{}{
+		"error":   "VALIDATION_ERROR",
+		"message": message,
+		"errors":  errs,
+	})
+}
+
+func envOr(key, def string) string {
+	if v := os.Getenv(key); v != "" {
+		return v
+	}
+	return def
 }

@@ -1,6 +1,7 @@
 package api
 
 import (
+	"mime"
 	"net/http"
 	"os"
 	"strconv"
@@ -32,10 +33,15 @@ func getAllowedOrigins() []string {
 	return origins
 }
 
-// isOriginAllowed checks if the request origin is in the whitelist
+// isOriginAllowed checks if the request origin is in the whitelist. An entry
+// of "*" (from ALLOWED_ORIGIN) allows any origin; the API uses no cookies or
+// credentials, so this only opens read access to its JSON endpoints.
 func isOriginAllowed(origin string, allowedOrigins []string) bool {
+	if origin == "" {
+		return false
+	}
 	for _, allowed := range allowedOrigins {
-		if origin == allowed {
+		if allowed == "*" || origin == allowed {
 			return true
 		}
 	}
@@ -48,6 +54,7 @@ func CORSMiddleware(next http.Handler) http.Handler {
 
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		origin := r.Header.Get("Origin")
+		w.Header().Add("Vary", "Origin")
 
 		if isOriginAllowed(origin, allowedOrigins) {
 			w.Header().Set("Access-Control-Allow-Origin", origin)
@@ -81,8 +88,8 @@ func EnforceJSONContentType(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		switch r.Method {
 		case http.MethodPost, http.MethodPut, http.MethodPatch:
-			ct := r.Header.Get("Content-Type")
-			if ct != "application/json" {
+			mediaType, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
+			if err != nil || mediaType != "application/json" {
 				w.Header().Set("Content-Type", "application/json")
 				w.WriteHeader(http.StatusUnsupportedMediaType)
 				w.Write([]byte(`{"error":"Content-Type must be application/json"}`)) //nolint:errcheck
@@ -100,8 +107,14 @@ func InstrumentRequests(next http.Handler) http.Handler {
 		rw := &statusRecorder{ResponseWriter: w, status: http.StatusOK}
 		next.ServeHTTP(rw, r)
 		duration := time.Since(start).Seconds()
-		metrics.APIRequestsTotal.WithLabelValues(r.URL.Path, r.Method, strconv.Itoa(rw.status)).Inc()
-		metrics.APIRequestDuration.WithLabelValues(r.URL.Path).Observe(duration)
+		// Label by the matched route pattern, not the raw path, so unknown
+		// URLs cannot create unbounded Prometheus label values.
+		route := r.Pattern
+		if route == "" {
+			route = "unmatched"
+		}
+		metrics.APIRequestsTotal.WithLabelValues(route, r.Method, strconv.Itoa(rw.status)).Inc()
+		metrics.APIRequestDuration.WithLabelValues(route).Observe(duration)
 	})
 }
 

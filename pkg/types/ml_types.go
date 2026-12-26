@@ -13,3 +13,12 @@ type FeatureContribution struct {
 	Value      float64 `json:"value"`
 	Importance float64 `json:"importance"`
 }
+
+// ModelQuality describes how far a sub-cause model can be trusted: its
+// cross-validated accuracy on the training data and known limitations.
+type ModelQuality struct {
+	LOOCVAccuracy     float64   `json:"loocv_accuracy,omitempty"`
+	LOOCVAccuracy95CI []float64 `json:"loocv_accuracy_95ci,omitempty"`
+	NSamples          int       `json:"n_samples,omitempty"`
+	Note              string    `json:"note,omitempty"`
+}

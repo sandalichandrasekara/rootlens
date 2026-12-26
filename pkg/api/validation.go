@@ -1,16 +1,18 @@
 package api
 
 import (
-	"encoding/json"
 	"fmt"
-	"net/http"
 )
 
 // ValidationError represents a validation error
 type ValidationError struct {
-	Field   string
-	Message string
+	Field   string `json:"field"`
+	Message string `json:"message"`
 }
+
+// MaxMessageSizeBytes caps a single generated message at 1 MiB. The previous
+// 10 MB cap with 10000 messages allowed ~100 GB in one request.
+const MaxMessageSizeBytes = 1 << 20
 
 // ValidateWorkloadRequest validates the workload generation request
 func ValidateWorkloadRequest(req *WorkloadRequest) []ValidationError {
@@ -35,10 +37,10 @@ func ValidateWorkloadRequest(req *WorkloadRequest) []ValidationError {
 			Message: "size must be greater than 0 bytes",
 		})
 	}
-	if req.Size > 10*1024*1024 {
+	if req.Size > MaxMessageSizeBytes {
 		errors = append(errors, ValidationError{
 			Field:   "size",
-			Message: "size must not exceed 10MB",
+			Message: fmt.Sprintf("size must not exceed %d bytes", MaxMessageSizeBytes),
 		})
 	}
 
@@ -161,22 +163,4 @@ func ValidateTestRCARequest(req *TestRCARequest) []ValidationError {
 	}
 
 	return errors
-}
-
-// ValidationErrorResponse is the JSON response structure for validation errors
-type ValidationErrorResponse struct {
-	Errors  []ValidationError `json:"errors"`
-	Message string            `json:"message"`
-}
-
-// WriteValidationErrors writes validation errors to HTTP response using json.Encoder
-func WriteValidationErrors(w http.ResponseWriter, errors []ValidationError) {
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(http.StatusBadRequest)
-
-	response := ValidationErrorResponse{
-		Errors:  errors,
-		Message: "validation failed",
-	}
-	json.NewEncoder(w).Encode(response)
 }

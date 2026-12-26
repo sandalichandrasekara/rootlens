@@ -13,7 +13,6 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/watch"
 	"k8s.io/client-go/kubernetes"
-	"k8s.io/client-go/tools/clientcmd"
 )
 
 // EventRecord represents a single Kubernetes event
@@ -183,7 +182,7 @@ type EventCollector struct {
 
 // NewEventCollector creates a new event collector
 func NewEventCollector(kubeconfigPath, namespace string) (*EventCollector, error) {
-	config, err := clientcmd.BuildConfigFromFlags("", kubeconfigPath)
+	config, err := RESTConfig(kubeconfigPath)
 	if err != nil {
 		return nil, fmt.Errorf("failed to build kubeconfig: %w", err)
 	}

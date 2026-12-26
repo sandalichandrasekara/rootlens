@@ -18,6 +18,11 @@ type TelemetryData struct {
 	RabbitMQMetrics   RabbitMQMetrics
 	KEDAMetrics       KEDAMetrics
 	KubernetesMetrics K8sMetrics
+
+	// QueueBreachTime is when the queue depth last rose above the KEDA trigger
+	// threshold (zero if no breach was observed). Metric propagation lag is
+	// measured from here to the creation of the first new pod.
+	QueueBreachTime time.Time
 }
 
 // RabbitMQMetrics contains RabbitMQ queue metrics

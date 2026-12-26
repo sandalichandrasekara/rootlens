@@ -82,14 +82,14 @@ func (r *ExplainerRouter) ExplainWithFallback(ctx context.Context, rootCause typ
 // cold start explainer. Timing fields use the same definitions as the training
 // data (data-collection/run_cold_start_subcause_experiments.py): durations are
 // measured from pod creation.
-func PrepareMetricsForColdStart(k8sMetrics *types.K8sMetrics) map[string]interface{} {
+//
+// now is the reference time for a pod that is not ready yet: its durations are
+// measured up to now instead of being reported as zero.
+func PrepareMetricsForColdStart(k8sMetrics *types.K8sMetrics, now time.Time) map[string]interface{} {
 	metrics := make(map[string]interface{})
 
 	metrics["image_pull_duration_seconds"] = k8sMetrics.ImagePullDuration.Seconds()
 	metrics["image_pull_errors"] = float64(k8sMetrics.ImagePullErrors)
-	metrics["image_not_found"] = k8sMetrics.ImageNotFound
-	metrics["image_pull_backoff"] = k8sMetrics.ImagePullBackOff
-	metrics["image_error_message"] = k8sMetrics.ImageErrorMessage
 
 	metrics["init_container_duration_seconds"] = k8sMetrics.InitContainerDuration.Seconds()
 	metrics["init_container_count"] = float64(k8sMetrics.InitContainerCount)
@@ -99,8 +99,8 @@ func PrepareMetricsForColdStart(k8sMetrics *types.K8sMetrics) map[string]interfa
 	if start == nil {
 		start = k8sMetrics.ScheduledTime // older callers without creation time
 	}
-	metrics["container_create_duration_seconds"] = secondsBetween(start, k8sMetrics.ContainerStartTime)
-	metrics["total_cold_start_seconds"] = secondsBetween(start, k8sMetrics.ReadyTime)
+	metrics["container_create_duration_seconds"] = secondsBetween(start, orNow(k8sMetrics.ContainerStartTime, now))
+	metrics["total_cold_start_seconds"] = secondsBetween(start, orNow(k8sMetrics.ReadyTime, now))
 
 	metrics["is_first_pull_on_node"] = boolToFloat(k8sMetrics.ImagePulled)
 	// Kubernetes defaults for probes; 100MB matches the extractor's default when no Pulled event reported a size.
@@ -137,7 +137,6 @@ func PrepareMetricsForScheduling(k8sMetrics *types.K8sMetrics, telemetry *types.
 	// features were constant in the training data, so the model does not use them.
 	metrics["node_count_in_cluster"] = 1.0
 	metrics["available_cpu_millicores"] = 10000.0
-	metrics["scheduling_failure_reason"] = k8sMetrics.SchedulingFailureReason
 
 	return metrics
 }
@@ -150,6 +149,13 @@ func secondsBetween(from, to *time.Time) float64 {
 		return d
 	}
 	return 0
+}
+
+func orNow(t *time.Time, now time.Time) *time.Time {
+	if t != nil {
+		return t
+	}
+	return &now
 }
 
 func boolToFloat(b bool) float64 {

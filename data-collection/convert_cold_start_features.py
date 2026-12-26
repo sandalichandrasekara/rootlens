@@ -16,6 +16,8 @@ Usage:
 """
 
 import json
+import re
+from datetime import datetime
 import numpy as np
 from pathlib import Path
 from typing import Dict, List, Tuple
@@ -59,6 +61,57 @@ SUB_CAUSES = [
 ]
 
 
+IMAGE_SIZE_RE = re.compile(r"Image size: (\d+) bytes")
+DEFAULT_IMAGE_SIZE_MB = 100.0  # same default as the Go router and the Python extractor
+
+
+def _event_time(event: Dict):
+    ts = event.get("last_timestamp") or event.get("first_timestamp")
+    if not ts:
+        return None
+    return datetime.fromisoformat(ts.replace("Z", "+00:00"))
+
+
+def image_metrics_from_events(events: List[Dict]) -> Dict[str, float]:
+    """
+    Derive the image-pull features from the pod's Kubernetes events, using the
+    same rules as the Go EventCollector (pkg/collector/events.go):
+
+    - image_pull_duration_seconds: latest Pulled minus earliest Pulling
+    - is_first_pull_on_node: 1 if any Pulled event says "Successfully pulled"
+      (0 if the image was "already present on machine")
+    - image_size_estimate_mb: largest "Image size" reported by a Pulled event
+
+    The experiment scripts set these by hand per sub-cause (for example image
+    size 5 for three classes and 10 for registry_timeout), which let the model
+    read the label off a constant. Deriving them from events removes that
+    leakage and matches what the API sends at inference time.
+    """
+    pull_start = pull_end = None
+    pulled = False
+    size_bytes = 0
+    for e in events or []:
+        reason, msg, t = e.get("reason"), e.get("message") or "", _event_time(e)
+        if reason == "Pulling" and t and (pull_start is None or t < pull_start):
+            pull_start = t
+        elif reason == "Pulled":
+            if t and (pull_end is None or t > pull_end):
+                pull_end = t
+            if "successfully pulled" in msg.lower():
+                pulled = True
+            m = IMAGE_SIZE_RE.search(msg)
+            if m:
+                size_bytes = max(size_bytes, int(m.group(1)))
+    duration = 0.0
+    if pull_start and pull_end:
+        duration = max(0.0, (pull_end - pull_start).total_seconds())
+    return {
+        "image_pull_duration_seconds": duration,
+        "is_first_pull_on_node": 1.0 if pulled else 0.0,
+        "image_size_estimate_mb": size_bytes / (1024 * 1024) if size_bytes else DEFAULT_IMAGE_SIZE_MB,
+    }
+
+
 def extract_features(sample: Dict) -> np.ndarray:
     """
     Extract 15 features from a raw sample.
@@ -69,10 +122,16 @@ def extract_features(sample: Dict) -> np.ndarray:
     Returns:
         numpy array of 15 features
     """
-    image_pull_duration = float(sample.get("image_pull_duration_seconds", 0))
+    if "events" in sample:
+        image = image_metrics_from_events(sample["events"])
+    else:  # older samples without recorded events
+        image = {k: float(sample.get(k, d)) for k, d in [
+            ("image_pull_duration_seconds", 0), ("is_first_pull_on_node", 0),
+            ("image_size_estimate_mb", DEFAULT_IMAGE_SIZE_MB)]}
+    image_pull_duration = image["image_pull_duration_seconds"]
     image_pull_errors = float(sample.get("image_pull_errors", 0))
-    is_first_pull = float(sample.get("is_first_pull_on_node", 0))
-    image_size_mb = float(sample.get("image_size_estimate_mb", 100))
+    is_first_pull = image["is_first_pull_on_node"]
+    image_size_mb = image["image_size_estimate_mb"]
 
     init_container_count = float(sample.get("init_container_count", 0))
     init_container_duration = float(sample.get("init_container_duration_seconds", 0))
@@ -279,7 +338,7 @@ def main():
 
         # Simple split without stratification
         n = len(X)
-        indices = np.random.permutation(n)
+        indices = np.random.default_rng(42).permutation(n)
         train_end = int(0.7 * n)
         val_end = int(0.85 * n)
 
@@ -320,7 +379,7 @@ def main():
             }
             for name in splits
         },
-        "source_dir": str(RAW_DATA_DIR),
+        "source_dir": str(RAW_DATA_DIR.relative_to(Path(__file__).parent)),
         "created_at": str(np.datetime64('now')),
     }
 

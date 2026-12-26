@@ -4,19 +4,17 @@
 
 ## Setup
 
-### Minikube (automated)
+### Docker Compose (automatic)
 
-```bash
-./scripts/setup-monitoring.sh
-```
+`docker compose up` provisions the Prometheus datasource and this dashboard from `provisioning/`. Grafana runs on http://localhost:3001 (default login `admin` / `admin`, override with `GRAFANA_USER` / `GRAFANA_PASSWORD`).
 
-Installs kube-prometheus-stack via Helm, applies the `ServiceMonitor`, and provisions this dashboard as a ConfigMap. Grafana opens on NodePort 32000.
-
-### Manual import
+### Existing Grafana
 
 1. Grafana → **Dashboards** → **Import**
 2. Upload `rootlens-dashboard.json`
 3. Select your Prometheus datasource → **Import**
+
+On Kubernetes, `deployments/kubernetes/monitoring.yaml` adds a ServiceMonitor so a Prometheus Operator install scrapes the API.
 
 ## Metrics Reference
 

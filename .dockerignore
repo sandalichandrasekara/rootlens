@@ -56,11 +56,9 @@ ml-integration/
 # Operator (not needed in API image)
 operator/
 
-# Research, thesis and data collection
-research/
+# Thesis and data collection
 thesis/
 data-collection/
-validation_results/
 
 # Local config and secrets
 .env

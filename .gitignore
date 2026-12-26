@@ -14,7 +14,6 @@
 /vendor/
 go.work
 go.work.sum
-go.sum.backup
 
 # Python / ML
 __pycache__/
@@ -25,18 +24,10 @@ venv/
 .env/
 .venv/
 
-# ML Artifacts 
-research/tmp/
-research/temp/
-research/datasets/raw/
-
 # Node / Dashboard
 node_modules/
 dashboard/build/
 dashboard/dist/
-
-# Generated output
-validation_results/
 
 # Logs & runtime
 *.log
@@ -45,6 +36,10 @@ logs/
 *.pid
 
 # Environment & secrets
+.env
+.env.*
+!.env.example
+gcp-key.json
 *.key
 *.pem
 *.crt
@@ -66,8 +61,6 @@ docker-compose.override.yml
 
 # LaTeX / paper
 *.aux
-*.log
-*.out
 *.toc
 *.bbl
 *.blg
@@ -78,8 +71,5 @@ docker-compose.override.yml
 *.old
 *~
 
+# Local tooling
 .claude
-.env
-.env.*
-!.env.example
-gcp-key.json

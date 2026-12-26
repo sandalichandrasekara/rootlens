@@ -78,8 +78,6 @@ To reproduce the explainer accuracy figures (leave-one-out cross-validation with
 └─────────────────────────────────────────────────────────────┘
 ```
 
-`operator/` contains the `RootLens` custom resource types only; the controller is not part of this repository.
-
 ---
 
 ## Quick start
@@ -137,7 +135,7 @@ An analysis result contains `root_cause`, `rule_based_confidence`, `sub_cause`, 
 | `ML_ENABLED` / `ML_SERVICE_URL` / `ML_TIMEOUT_SECONDS` | `true` / `http://localhost:5000` / `2` | ML explainer service |
 | `ML_RULE_WEIGHT` / `ML_WEIGHT` | `0.6` / `0.4` | Confidence weights (normalised to sum to 1) |
 
-Dashboard: `REACT_APP_API_URL`, see [dashboard/README.md](dashboard/README.md).
+Dashboard: `REACT_APP_API_URL`, see [dashboard/README.md](dashboard/README.md). Deployed without it (for example on Vercel), the dashboard runs a labelled browser demo that replays results recorded from the real engine.
 
 ## Testing
 
@@ -151,17 +149,17 @@ make test-integration    # RCA engine against a running ML service on :5000
 | Path | Contents |
 |---|---|
 | `cmd/server`, `pkg/` | Go API: collectors (Kubernetes, KEDA, RabbitMQ, events), RCA engine, ML client |
-| `ml-integration/` | Explainer service, training and evaluation scripts, trained models |
+| `cmd/rootlens` | CLI: `generate`, `analyze`, `monitor`, `purge` against a cluster |
+| `ml-integration/` | Explainer service, training data, training and evaluation scripts, trained models |
 | `data-collection/` | Fault-injection experiment scripts, raw runs, feature conversion |
-| `dashboard/` | React dashboard |
-| `deployments/` | Kubernetes manifests, Grafana dashboards |
-| `docs/` | Thesis |
+| `dashboard/` | React dashboard (Vercel-ready) |
+| `deployments/` | Kubernetes manifests, RabbitMQ consumer, Grafana dashboard |
+| `operator/` | `RootLens` custom resource types (separate Go module; controller not included) |
+| `thesis/`, `docs/` | Thesis source and PDF |
 
 ## License
 
-This project is licensed under the terms of the **MIT License**. 
-
-See the [LICENSE](LICENSE) file for details.
+MIT, see [LICENSE](LICENSE).
 
 
 

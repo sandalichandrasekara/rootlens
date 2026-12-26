@@ -1,11 +1,9 @@
 # Only the dashboard is built on Vercel; skip the rest of the repository.
 venv/
 thesis/
-research/
 data-collection/
 ml-integration/
 operator/
-testing/
 server
 dashboard/node_modules/
 dashboard/build/

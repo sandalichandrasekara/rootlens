@@ -35,7 +35,7 @@ SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 EXPLAINERS_DIR = os.path.join(SCRIPT_DIR, "results", "explainers")
 EVALUATION_REPORT = os.path.join(SCRIPT_DIR, "results", "evaluation_report.json")
 
-# Known limits of each model's training data (see docs/ACCURACY_AUDIT.md).
+# Known limits of each model's training data (see results/evaluation_report.json).
 # Returned with every prediction so clients can show how far to trust it.
 MODEL_NOTES = {
     "cold_start": (

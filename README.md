@@ -49,7 +49,7 @@ Only pods created in the last 5 minutes, or not yet ready, are analysed; a pod s
 
 The ML explainer (a category-specific RandomForest trained on fault-injection runs) then classifies the sub-cause within that category. Below 50% confidence the sub-cause is reported as `undetermined`.
 
-See [docs/ACCURACY_AUDIT.md](docs/ACCURACY_AUDIT.md) for how accurate the explainers are, what the numbers mean, and their known limitations. To reproduce the figures, run `python evaluate_models.py` in `ml-integration/`.
+To reproduce the explainer accuracy figures (leave-one-out cross-validation with 95% confidence intervals and baselines), run `python evaluate_models.py` in `ml-integration/`. The dashboard's Research page explains what they show and their limitations.
 
 ---
 
@@ -155,7 +155,7 @@ make test-integration    # RCA engine against a running ML service on :5000
 | `data-collection/` | Fault-injection experiment scripts, raw runs, feature conversion |
 | `dashboard/` | React dashboard |
 | `deployments/` | Kubernetes manifests, Grafana dashboards |
-| `docs/` | Accuracy audit |
+| `docs/` | Thesis |
 
 ## License
 

@@ -4,7 +4,7 @@
 
 Three RandomForest classifiers, one per category, trained on fault-injection runs from a single-node Minikube cluster. The Go API calls the matching explainer after the rule engine has classified the delay. If the service is down, the API still returns the rule-based diagnosis.
 
-**Read [../docs/ACCURACY_AUDIT.md](../docs/ACCURACY_AUDIT.md) before quoting any accuracy figure.** Only the cold-start model has evidence of generalisation.
+**Check `results/evaluation_report.json` (from `python evaluate_models.py`) before quoting any accuracy figure.** Only the cold-start model has evidence of generalisation.
 
 ## Quick start
 

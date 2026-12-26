@@ -7,20 +7,18 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 
 WORKDIR /app
 
-# Install build tools, compile Python dependencies, then remove build tools
-# in a single RUN layer to keep the final image small
+# All pinned dependencies ship prebuilt wheels for Python 3.11, so no
+# compiler toolchain is needed.
 COPY requirements.txt .
-RUN apt-get update && apt-get install -y --no-install-recommends build-essential \
-    && pip install --no-cache-dir -r requirements.txt \
-    && apt-get purge -y --auto-remove build-essential \
-    && rm -rf /var/lib/apt/lists/*
+RUN pip install --no-cache-dir -r requirements.txt
 
 # Copy the application code
 COPY predictor_service.py .
 COPY features/ ./features/
 
-# Copy trained models
+# Copy trained models and their evaluation (served as model_quality)
 COPY results/explainers/ ./results/explainers/
+COPY results/evaluation_report.json ./results/evaluation_report.json
 
 # Create non-root user and transfer ownership
 RUN addgroup --system app && adduser --system --ingroup app app \

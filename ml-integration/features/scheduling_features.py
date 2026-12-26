@@ -168,8 +168,9 @@ class SchedulingFeatureExtractor:
             ],
             "pdb_violation": [
                 "Review PodDisruptionBudget: kubectl get pdb -n <namespace>",
-                "Temporarily adjust PDB minAvailable/maxUnavailable",
-                "Wait for disruption budget to allow scheduling",
+                "PDBs limit evictions, not scheduling: check whether a node drain or "
+                "preemption that would free capacity is being blocked by the PDB",
+                "Temporarily adjust PDB minAvailable/maxUnavailable during maintenance",
                 "Check if other pods in the same PDB are healthy",
             ],
             "insufficient_resources": [

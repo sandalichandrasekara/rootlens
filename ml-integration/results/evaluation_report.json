@@ -1,19 +1,19 @@
 [
   {
     "category": "cold_start",
-    "n_samples": 50,
+    "n_samples": 47,
     "n_classes": 5,
-    "loocv_accuracy": 0.88,
+    "loocv_accuracy": 0.8936170212765957,
     "loocv_accuracy_95ci": [
-      0.7619492111337642,
-      0.9438247628937535
+      0.7740546030798721,
+      0.9536959004448007
     ],
-    "loocv_macro_f1": 0.8761904761904763,
-    "majority_baseline_accuracy": 0.2,
+    "loocv_macro_f1": 0.8829946524064172,
+    "majority_baseline_accuracy": 0.2127659574468085,
     "permutation_p_value": 0.009900990099009901,
     "per_class_recall": {
-      "container_runtime_slow": 0.9,
-      "image_pull_latency": 0.9,
+      "container_runtime_slow": 1.0,
+      "image_pull_latency": 0.8571428571428571,
       "init_container_delay": 1.0,
       "readiness_probe_failure": 1.0,
       "registry_timeout": 0.6
@@ -28,15 +28,15 @@
       ],
       "matrix": [
         [
-          9,
+          10,
           0,
           0,
           0,
-          1
+          0
         ],
         [
           0,
-          9,
+          6,
           0,
           0,
           1
@@ -70,24 +70,24 @@
     "label_identifying_features": [],
     "top_features": [
       {
-        "name": "image_size_estimate_mb",
-        "importance": 0.1310268000153594
-      },
-      {
-        "name": "init_container_count",
-        "importance": 0.09993998002961386
-      },
-      {
         "name": "total_cold_start_seconds",
-        "importance": 0.09086638670498444
+        "importance": 0.11516451276436183
       },
       {
-        "name": "image_pull_ratio",
-        "importance": 0.08883887242722377
+        "name": "image_size_estimate_mb",
+        "importance": 0.11012739406392934
+      },
+      {
+        "name": "readiness_probe_failures",
+        "importance": 0.08865141561378428
       },
       {
         "name": "image_pull_duration_seconds",
-        "importance": 0.08069022665276547
+        "importance": 0.08784008765900188
+      },
+      {
+        "name": "init_container_count",
+        "importance": 0.08710101962778742
       }
     ]
   },
@@ -272,7 +272,7 @@
       },
       {
         "name": "metric_lag_seconds",
-        "importance": 0.11245563294872259
+        "importance": 0.11245563294872257
       }
     ]
   }

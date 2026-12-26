@@ -23,6 +23,9 @@ const ModePill = () => {
   if (loading && !health) return <span className="mode-pill"><span className="dot dot-pending" />Connecting</span>;
   if (!reachable) return <span className="mode-pill mode-pill-bad"><span className="dot dot-bad" />API unreachable</span>;
   if (health.mode === 'live') return <span className="mode-pill mode-pill-ok"><span className="dot dot-live" />Live cluster</span>;
+  if (health.standalone) {
+    return <span className="mode-pill mode-pill-warn" title="No backend deployed: recorded results replayed in your browser"><span className="dot dot-warn" />Browser demo</span>;
+  }
   return <span className="mode-pill mode-pill-warn" title="No cluster connected: results are simulated"><span className="dot dot-warn" />Demo mode</span>;
 };
 

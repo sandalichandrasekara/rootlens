@@ -1,0 +1,295 @@
+[
+  {
+    "root_cause": "POD_COLD_START",
+    "rule_based_confidence": 0.85,
+    "ml_confidence": 0.545,
+    "sub_cause": "image_pull_latency",
+    "sub_cause_confidence": 0.545,
+    "sub_cause_probabilities": {
+      "container_runtime_slow": 0.0913,
+      "image_pull_latency": 0.545,
+      "init_container_delay": 0.0183,
+      "readiness_probe_failure": 0.0973,
+      "registry_timeout": 0.248
+    },
+    "sub_cause_explanation": {
+      "top_features": [
+        {
+          "feature": "image_size_estimate_mb",
+          "value": 100,
+          "importance": 0.1171
+        },
+        {
+          "feature": "total_cold_start_seconds",
+          "value": 40,
+          "importance": 0.1079
+        },
+        {
+          "feature": "init_container_count",
+          "value": 0,
+          "importance": 0.0968
+        },
+        {
+          "feature": "container_create_duration_seconds",
+          "value": 31.25,
+          "importance": 0.0804
+        },
+        {
+          "feature": "readiness_probe_failures",
+          "value": 0,
+          "importance": 0.0775
+        }
+      ],
+      "summary": "Most influential feature: image_size_estimate_mb = 100.00"
+    },
+    "sub_cause_recommendations": [
+      "Use a container registry closer to your cluster (same region/zone)",
+      "Enable image caching on nodes using tools like Spegel or registry mirrors",
+      "Reduce image size by using multi-stage builds and slim base images",
+      "Pre-pull images to nodes using DaemonSets before scaling events"
+    ],
+    "sub_cause_model_quality": {
+      "loocv_accuracy": 0.8936170212765957,
+      "loocv_accuracy_95ci": [
+        0.7740546030798721,
+        0.9536959004448007
+      ],
+      "n_samples": 47,
+      "note": "Trained on fault-injection runs from a single-node Minikube cluster. Weakest on registry_timeout."
+    },
+    "final_confidence": 0.728,
+    "method_agreement": "explainer_success",
+    "rule_weight": 0.6,
+    "ml_weight": 0.4,
+    "delays": {
+      "cold_start_seconds": 35,
+      "scheduling_seconds": 5,
+      "metric_lag_seconds": 20,
+      "cold_start_threshold_seconds": 2,
+      "scheduling_threshold_seconds": 1,
+      "metric_lag_threshold_seconds": 5
+    },
+    "contributing_causes": [
+      {
+        "type": "POD_COLD_START",
+        "delay_seconds": 35,
+        "contribution": 58.3333,
+        "evidence": "Container initialization: 35.00s"
+      },
+      {
+        "type": "SCHEDULING_CONTENTION",
+        "delay_seconds": 5,
+        "contribution": 8.3333,
+        "evidence": "Pod scheduling: 5.00s"
+      },
+      {
+        "type": "METRIC_PROPAGATION_LAG",
+        "delay_seconds": 20,
+        "contribution": 33.3333,
+        "evidence": "KEDA metric propagation: 20.00s"
+      }
+    ],
+    "data_source": "simulated",
+    "evidence": [
+      "Pod cold start is dominant delay: 35.00s"
+    ],
+    "recommendations": [
+      "Consider pod pre-warming or reducing container image size"
+    ]
+  },
+  {
+    "root_cause": "SCHEDULING_CONTENTION",
+    "rule_based_confidence": 0.8,
+    "ml_confidence": 0.711,
+    "sub_cause": "pdb_violation",
+    "sub_cause_confidence": 0.711,
+    "sub_cause_probabilities": {
+      "insufficient_resources": 0,
+      "node_affinity_mismatch": 0,
+      "pdb_violation": 0.711,
+      "resource_quota_exceeded": 0.1815,
+      "taint_conflict": 0.1075
+    },
+    "sub_cause_explanation": {
+      "top_features": [
+        {
+          "feature": "has_node_affinity",
+          "value": 0,
+          "importance": 0.2462
+        },
+        {
+          "feature": "scheduling_duration_seconds",
+          "value": 15,
+          "importance": 0.2202
+        },
+        {
+          "feature": "resource_pressure_score",
+          "value": 0,
+          "importance": 0.1617
+        },
+        {
+          "feature": "memory_request_mb",
+          "value": 0,
+          "importance": 0.1452
+        },
+        {
+          "feature": "scheduling_attempts",
+          "value": 1,
+          "importance": 0.1209
+        }
+      ],
+      "summary": "Most influential feature: has_node_affinity = 0.00"
+    },
+    "sub_cause_recommendations": [
+      "Review PodDisruptionBudget: kubectl get pdb -n <namespace>",
+      "PDBs limit evictions, not scheduling: check whether a node drain or preemption that would free capacity is being blocked by the PDB",
+      "Temporarily adjust PDB minAvailable/maxUnavailable during maintenance",
+      "Check if other pods in the same PDB are healthy"
+    ],
+    "sub_cause_model_quality": {
+      "loocv_accuracy": 1,
+      "loocv_accuracy_95ci": [
+        0.9286499658256813,
+        1
+      ],
+      "n_samples": 50,
+      "note": "Classes were cleanly separated by experiment design (each used one fixed pod spec), so the 100% cross-validated accuracy does not show generalisation."
+    },
+    "final_confidence": 0.7644,
+    "method_agreement": "explainer_success",
+    "rule_weight": 0.6,
+    "ml_weight": 0.4,
+    "delays": {
+      "cold_start_seconds": 8,
+      "scheduling_seconds": 15,
+      "metric_lag_seconds": 10,
+      "cold_start_threshold_seconds": 2,
+      "scheduling_threshold_seconds": 1,
+      "metric_lag_threshold_seconds": 5
+    },
+    "contributing_causes": [
+      {
+        "type": "POD_COLD_START",
+        "delay_seconds": 8,
+        "contribution": 24.2424,
+        "evidence": "Container initialization: 8.00s"
+      },
+      {
+        "type": "SCHEDULING_CONTENTION",
+        "delay_seconds": 15,
+        "contribution": 45.4545,
+        "evidence": "Pod scheduling: 15.00s"
+      },
+      {
+        "type": "METRIC_PROPAGATION_LAG",
+        "delay_seconds": 10,
+        "contribution": 30.303,
+        "evidence": "KEDA metric propagation: 10.00s"
+      }
+    ],
+    "data_source": "simulated",
+    "evidence": [
+      "Pod scheduling is dominant delay: 15.00s"
+    ],
+    "recommendations": [
+      "Check cluster resource availability"
+    ]
+  },
+  {
+    "root_cause": "METRIC_PROPAGATION_LAG",
+    "rule_based_confidence": 0.75,
+    "ml_confidence": 0.7726,
+    "sub_cause": "keda_polling_delay",
+    "sub_cause_confidence": 0.7726,
+    "sub_cause_probabilities": {
+      "hpa_sync_delay": 0.0474,
+      "keda_polling_delay": 0.7726,
+      "metrics_server_lag": 0.18,
+      "prometheus_scrape_gap": 0
+    },
+    "sub_cause_explanation": {
+      "top_features": [
+        {
+          "feature": "queue_depth_at_lag",
+          "value": 500,
+          "importance": 0.3439
+        },
+        {
+          "feature": "scale_responsiveness_score",
+          "value": 1.6666666666666667,
+          "importance": 0.221
+        },
+        {
+          "feature": "lag_to_polling_ratio",
+          "value": 1.6666666666666667,
+          "importance": 0.1872
+        },
+        {
+          "feature": "keda_polling_interval_seconds",
+          "value": 30,
+          "importance": 0.1426
+        },
+        {
+          "feature": "metric_lag_seconds",
+          "value": 50,
+          "importance": 0.1052
+        }
+      ],
+      "summary": "Most influential feature: queue_depth_at_lag = 500.00"
+    },
+    "sub_cause_recommendations": [
+      "Reduce pollingInterval in ScaledObject (default 30s)",
+      "Consider using pollingInterval: 10 for faster response",
+      "Review cooldownPeriod if scaling is delayed after events",
+      "Check KEDA operator logs for any errors"
+    ],
+    "sub_cause_model_quality": {
+      "loocv_accuracy": 1,
+      "loocv_accuracy_95ci": [
+        0.9123754607496077,
+        1
+      ],
+      "n_samples": 40,
+      "note": "Experimental: three of the four sub-causes were not actually induced during data collection. Treat the sub-cause as a hint, not a diagnosis."
+    },
+    "final_confidence": 0.7591,
+    "method_agreement": "explainer_success",
+    "rule_weight": 0.6,
+    "ml_weight": 0.4,
+    "delays": {
+      "cold_start_seconds": 8,
+      "scheduling_seconds": 5,
+      "metric_lag_seconds": 50,
+      "cold_start_threshold_seconds": 2,
+      "scheduling_threshold_seconds": 1,
+      "metric_lag_threshold_seconds": 5
+    },
+    "contributing_causes": [
+      {
+        "type": "POD_COLD_START",
+        "delay_seconds": 8,
+        "contribution": 12.6984,
+        "evidence": "Container initialization: 8.00s"
+      },
+      {
+        "type": "SCHEDULING_CONTENTION",
+        "delay_seconds": 5,
+        "contribution": 7.9365,
+        "evidence": "Pod scheduling: 5.00s"
+      },
+      {
+        "type": "METRIC_PROPAGATION_LAG",
+        "delay_seconds": 50,
+        "contribution": 79.3651,
+        "evidence": "KEDA metric propagation: 50.00s"
+      }
+    ],
+    "data_source": "simulated",
+    "evidence": [
+      "Metric propagation is dominant delay: 50.00s"
+    ],
+    "recommendations": [
+      "Reduce KEDA polling interval"
+    ]
+  }
+]

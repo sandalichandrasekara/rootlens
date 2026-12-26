@@ -1,69 +1,60 @@
 import axios from 'axios';
+import * as demo from './demoApi';
 
-const API_BASE_URL = process.env.REACT_APP_API_URL
-  ? `${process.env.REACT_APP_API_URL}/api`
-  : (process.env.NODE_ENV === 'development'
-      ? 'http://localhost:8080/api'
-      : '/api');
+// "https://api.example.com/", "https://api.example.com/api" and
+// "https://api.example.com" all mean the same API.
+const normalise = (url) => (url || '').trim().replace(/\/+$/, '').replace(/\/api$/, '');
 
-const api = axios.create({
+const configuredUrl = normalise(process.env.REACT_APP_API_URL);
+
+/**
+ * Without a configured API, a production build (e.g. a static Vercel
+ * deployment) runs the in-browser demo instead of calling an API that does
+ * not exist. REACT_APP_DEMO=true forces it; development defaults to a local API.
+ */
+export const STANDALONE_DEMO = process.env.REACT_APP_DEMO === 'true'
+  || (!configuredUrl && process.env.NODE_ENV === 'production');
+
+export const API_BASE_URL = `${configuredUrl || 'http://localhost:8080'}/api`;
+
+const http = axios.create({
   baseURL: API_BASE_URL,
-  headers: {
-    'Content-Type': 'application/json',
-  },
+  headers: { 'Content-Type': 'application/json' },
   timeout: 30000,
 });
 
-api.interceptors.response.use(
+http.interceptors.response.use(
   (response) => response,
-  (error) => {
-    return Promise.reject({
-      status: error.response?.status,
-      message: error.response?.data?.message || error.message,
-      data: error.response?.data,
-      originalError: error,
-    });
-  }
+  (error) => Promise.reject({
+    status: error.response?.status,
+    message: error.response?.data?.message || error.message,
+    data: error.response?.data,
+    originalError: error,
+  })
 );
 
-// Health check endpoint
-export const healthCheck = () => api.get('/health');
-
-// Metrics endpoints
-export const getMetrics = () => api.get('/metrics');
-
-// RCA endpoints
-export const runRCA = () => api.post('/rca/run', {});
-
-export const getLatestRCA = () => api.get('/rca/latest');
-
-export const getRCAHistory = () => api.get('/rca/history');
-
-export const getRCAStats = () => api.get('/rca/stats');
-
-export const clearRCAHistory = () => api.delete('/rca/clear');
-
-export const testRCA = (payload) => api.post('/rca/test', payload);
-
-export const generateWorkload = (payload) => api.post('/workload/generate', payload);
-
-export const purgeQueue = () => api.post('/workload/purge', {});
-
-export const checkConnectivity = async () => {
-  try {
-    const response = await healthCheck();
-    return {
-      isConnected: true,
-      apiUrl: API_BASE_URL,
-      status: response.data?.status,
-    };
-  } catch (error) {
-    return {
-      isConnected: false,
-      apiUrl: API_BASE_URL,
-      error: error.message,
-    };
-  }
+const live = {
+  healthCheck: () => http.get('/health'),
+  getMetrics: () => http.get('/metrics'),
+  runRCA: () => http.post('/rca/run', {}),
+  getLatestRCA: () => http.get('/rca/latest'),
+  getRCAHistory: () => http.get('/rca/history'),
+  getRCAStats: () => http.get('/rca/stats'),
+  clearRCAHistory: () => http.delete('/rca/clear'),
+  testRCA: (payload) => http.post('/rca/test', payload),
+  generateWorkload: (payload) => http.post('/workload/generate', payload),
+  purgeQueue: () => http.post('/workload/purge', {}),
 };
 
-export default api;
+const impl = STANDALONE_DEMO ? demo : live;
+
+export const healthCheck = () => impl.healthCheck();
+export const getMetrics = () => impl.getMetrics();
+export const runRCA = () => impl.runRCA();
+export const getLatestRCA = () => impl.getLatestRCA();
+export const getRCAHistory = () => impl.getRCAHistory();
+export const getRCAStats = () => impl.getRCAStats();
+export const clearRCAHistory = () => impl.clearRCAHistory();
+export const testRCA = (payload) => impl.testRCA(payload);
+export const generateWorkload = (payload) => impl.generateWorkload(payload);
+export const purgeQueue = () => impl.purgeQueue();

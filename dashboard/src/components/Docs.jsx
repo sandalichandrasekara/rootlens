@@ -143,10 +143,18 @@ cd dashboard && npm ci && npm start`}</code></pre>
           </div>
 
           <h2 id="deploy">Deploying the dashboard</h2>
-          <p>The dashboard is a static React app; the Go API and ML service need their own host.</p>
+          <p>
+            The dashboard is a static React app. Import the repository on Vercel with <code>dashboard/</code> as the root
+            directory (the repository root also works); <code>vercel.json</code> handles the build and deep links.
+          </p>
+          <p>
+            <strong>Without a backend</strong> the deployment runs a <strong>browser demo</strong>: workloads fill a simulated
+            queue in your tab, and analyses replay results recorded from the real engine and explainers. The top bar shows
+            “Browser demo”.
+          </p>
+          <p><strong>To connect the real system</strong>, host the Go API and ML service, then:</p>
           <ol>
-            <li>Import the repository on Vercel with <code>dashboard/</code> as the project root. <code>vercel.json</code> handles the build and deep links.</li>
-            <li>Set <code>REACT_APP_API_URL</code> to the public API URL and redeploy (it is inlined at build time).</li>
+            <li>Set <code>REACT_APP_API_URL</code> to the public API URL in Vercel and redeploy (it is inlined at build time).</li>
             <li>Add the dashboard’s domain to the API’s <code>ALLOWED_ORIGIN</code>, or the browser will block requests.</li>
           </ol>
 

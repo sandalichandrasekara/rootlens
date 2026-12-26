@@ -41,7 +41,7 @@ export const DATA_SOURCES = {
   simulated: {
     label: 'Simulated data',
     tone: 'warn',
-    detail: 'No cluster is connected, so this analysis ran on a simulated scale-up. It demonstrates the pipeline, not your cluster.',
+    detail: 'No cluster is connected, so this analysis ran on a simulated scale-up. It demonstrates the pipeline, not a real cluster.',
   },
   synthetic: {
     label: 'Synthetic test',

@@ -22,6 +22,14 @@ const serviceStates = (health, reachable, loading) => {
     return { api: { state: 'Unreachable', dot: 'bad', detail: 'Check REACT_APP_API_URL and CORS' }, k8s: unknown, mq: unknown, ml: unknown };
   }
   const ml = health.ml_service || {};
+  if (health.standalone) {
+    return {
+      api: { state: 'Not deployed', dot: 'warn', detail: 'Running in your browser' },
+      k8s: { state: 'Not connected', dot: 'warn', detail: 'Pod timings are simulated' },
+      mq: { state: 'Not connected', dot: 'warn', detail: 'Queue depth is simulated' },
+      ml: { state: 'Recorded', dot: 'warn', detail: 'Results captured from the real explainers' },
+    };
+  }
   return {
     api: { state: health.status === 'healthy' ? 'Healthy' : 'Degraded', dot: health.status === 'healthy' ? 'ok' : 'warn', detail: health.mode === 'live' ? 'Live mode' : 'Demo mode' },
     k8s: health.kubernetes?.connected
@@ -96,7 +104,14 @@ const Dashboard = () => {
 
   return (
     <div className="page">
-      {reachable && health?.mode === 'demo' && (
+      {reachable && health?.standalone && (
+        <Notice tone="warn" title="Browser demo">
+          This deployment has no backend. Workloads fill a simulated queue in your browser, and analyses replay
+          results recorded from the real RootLens engine and explainers. Every result is labelled simulated;
+          see the <Link to="/docs">docs</Link> to run the full system.
+        </Notice>
+      )}
+      {reachable && health?.mode === 'demo' && !health.standalone && (
         <Notice tone="warn" title="Demo mode">
           No Kubernetes cluster or RabbitMQ is connected, so workloads and analyses use simulated data.
           Every simulated result is labelled.

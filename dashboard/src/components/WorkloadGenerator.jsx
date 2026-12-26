@@ -88,8 +88,10 @@ const WorkloadGenerator = () => {
   return (
     <div className="page">
       {health?.mode === 'demo' && (
-        <Notice tone="warn" title="Demo mode">
-          RabbitMQ is not connected, so messages are simulated: queue depth changes, but no pods scale.
+        <Notice tone="warn" title={health.standalone ? 'Browser demo' : 'Demo mode'}>
+          {health.standalone
+            ? 'No backend is deployed, so messages only fill a simulated queue in your browser; no pods scale.'
+            : 'RabbitMQ is not connected, so messages are simulated: queue depth changes, but no pods scale.'}
         </Notice>
       )}
 

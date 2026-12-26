@@ -46,5 +46,8 @@
       "^react-router/dom$": "<rootDir>/node_modules/react-router/dist/development/dom-export.js",
       "^axios$": "<rootDir>/node_modules/axios/dist/node/axios.cjs"
     }
+  },
+  "engines": {
+    "node": "22.x"
   }
 }
